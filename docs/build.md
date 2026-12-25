@@ -67,3 +67,35 @@ git update-index --chmod=+x gradlew
 ```bash
 export RASANET_IDENTITY_RELAY_HMAC='<relay hmac key>'
 ```
+
+## گرفتن APK از GitHub Actions (بدون نصب هیچ ابزاری)
+
+گردش‌کار `Build Android APK` دو حالت دارد و خودش تصمیم می‌گیرد کدام را اجرا کند:
+
+| حالت | شرط | خروجی |
+|---|---|---|
+| **release امضاشده** | secretهای keystore موجود باشند | APK قابل انتشار با امضای خودتان |
+| **debug** | secret امضا موجود نباشد | APK قابل نصب با کلید debug اندروید (برای انتشار مناسب نیست) |
+
+یعنی روی یک کلون تازه، بیلد شکست نمی‌خورد؛ فقط نسخهٔ debug می‌سازد و در خلاصهٔ اجرا
+(job summary) صریح می‌نویسد که همین حالت اجرا شده است.
+
+### مراحل
+
+۱. به تب **Actions** بروید و روی `Build Android APK` کلیک کنید.
+۲. **Run workflow** را بزنید و شاخهٔ موردنظر را انتخاب کنید.
+۳. پس از پایان، پایین صفحهٔ همان اجرا، بخش **Artifacts**:
+
+| artifact | محتوا |
+|---|---|
+| `arm64-v8a-apk-debug` | فقط APK نسخهٔ arm64 (سبک‌ترین، مناسب گوشی‌های امروزی) |
+| `apks-debug` | همهٔ split‌ها به‌همراه universal |
+
+اگر گزینهٔ `publish_preview` را هنگام اجرا فعال کنید، همان APK به‌صورت یک
+**pre-release** در بخش Releases منتشر می‌شود تا بدون اکانت گیت‌هاب هم قابل دانلود باشد.
+
+### برای رسیدن به نسخهٔ release واقعی
+
+پنج secret را در Settings ▸ Secrets and variables ▸ Actions اضافه کنید (جدول بالای همین
+صفحه) و یک بار دیگر بیلد بگیرید. تا وقتی `AETHERY_KEYSTORE_BASE64` نباشد، بیلد به‌جای
+شکست خوردن، نسخهٔ debug می‌سازد.
