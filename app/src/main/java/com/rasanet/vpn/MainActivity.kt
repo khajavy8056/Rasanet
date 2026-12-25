@@ -2001,7 +2001,13 @@ class MainActivity : Activity() {
     private fun pushMapState() {
         if (!::homeMap.isInitialized) return
         val live = tunnelIsUp()
-        val destination = if (live) exitPlace else null
+        // The exit marker has a second source: when the geolocation hosts are both
+        // unreachable from the carrier — the normal case in Iran before a tunnel is
+        // up — the country code the exit card already resolved is enough to plant a
+        // marker at that country's centre. A marker in the right country is worth
+        // far more than a map with nothing on it, and the chip keeps naming the
+        // country rather than a city we never measured.
+        val destination = if (live) exitPlace ?: GeoLocator.centerOf(coreExitCountry, this) else null
         homeMap.setRoute(ownPlace, destination, live)
         homeMapOrigin.text = placeLabel(ownPlace, Strings.t("Your location"))
         homeMapExit.text = placeLabel(destination, Strings.t("Exit location"))
