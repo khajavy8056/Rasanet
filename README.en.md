@@ -126,6 +126,11 @@ Android 8.0 / API 26 or newer is required. On first use, Android will ask for VP
 
 Builds are produced by GitHub Actions. The native core, Android client, and bundled transport components are assembled per ABI by the workflow in [`.github/workflows/`](.github/workflows/).
 
+A fresh clone needs no secrets to produce an APK: when the release keystore is not configured, the
+workflow falls back to a **debug-signed, installable build** and says so in the run summary. Add the
+five signing/relay secrets for a release-signed APK. In both cases the artifact is attached to the
+Actions run, and a manual dispatch with `publish_preview` also publishes it as a pre-release.
+
 The repository contains Kotlin, Rust, and native packet-engine code. Vendored components retain their own licenses; see [LICENSE](LICENSE) and the notices in the relevant directories before redistributing a modified build.
 
 ## Design and branding
