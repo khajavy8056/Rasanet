@@ -54,6 +54,15 @@ class MapPage(
     private var origin: GeoPoint? = null
     private var exit: GeoPoint? = null
     private var live = false
+    /**
+     * The state [paintChrome] last drew for.
+     *
+     * update() is called on every traffic broadcast — once a second while a
+     * tunnel is up — and paintChrome builds three GradientDrawables. Repainting
+     * chrome that cannot have changed was a steady allocation every second on a
+     * screen that also animates a map.
+     */
+    private var chromeLive: Boolean? = null
 
     init {
         setBackgroundColor(palette.canvas)
@@ -69,6 +78,9 @@ class MapPage(
         palette = value
         setBackgroundColor(palette.canvas)
         map.setPalette(value)
+        // A new palette repaints chrome even though the tunnel state did not
+        // change, which is what the guard in paintChrome compares — so clear it.
+        chromeLive = null
         paintChrome()
     }
 
@@ -341,6 +353,8 @@ class MapPage(
     // ------------------------------------------------------------------- chrome
 
     private fun paintChrome() {
+        if (chromeLive == live) return
+        chromeLive = live
         statusPill.text = Strings.t(if (live) "Live" else "Disconnected")
         statusPill.setTextColor(if (live) palette.connectedText else palette.muted)
         statusPill.background = GradientDrawable().apply {
