@@ -40,8 +40,10 @@ permissions:
 
 concurrency:
   # A second push to the same ref cancels the first: the APK build is expensive
-  # and only the newest commit matters. Signature verification is cheap.
-  group: apk-${{ github.ref }}
+  # and only the newest commit matters. The event name is part of the group so a
+  # manual "publish a preview" dispatch is never cancelled by a PR push landing
+  # at the same moment (they used to share one group and kill each other).
+  group: apk-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
