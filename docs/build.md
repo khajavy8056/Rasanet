@@ -36,6 +36,28 @@ app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
 app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
 ```
 
+## دارایی‌های نقشهٔ جهان
+
+صفحهٔ خانه و تب «نقشه» خطوط ساحلی را از دو فایل در `app/src/main/assets` می‌خوانند:
+
+- `world_map.bin` — ۱۲۸ خط ساحلی، ۵۱۱۸ نقطه، مختصات `int16` در مقیاس ۱/۱۰۰ درجه، با هدر `RNMAP1`
+- `country_centers.tsv` — مرکز بزرگ‌ترین چندضلعی هر کشور (۱۷۴ کد ISO-2) برای نشانگر مقصد
+
+هر دو فایل در مخزن کامیت شده‌اند، پس ساخت معمولی به پایتون نیاز ندارد. فقط اگر خواستید از دادهٔ تازه‌تری بسازید:
+
+```bash
+pip install --break-system-packages pycountry
+curl -L https://registry.npmjs.org/world-atlas/-/world-atlas-2.0.2.tgz -o /tmp/world-atlas.tgz
+mkdir -p /tmp/wa && tar -xzf /tmp/world-atlas.tgz -C /tmp/wa
+python3 tools/build-world-map.py /tmp/wa/package
+```
+
+منبع داده Natural Earth (۱:۱۱۰ میلیون) است و مالکیت عمومی دارد؛ خطوط ساحلی هنگام ساخت در نصف‌النهار ۱۸۰ درجه بریده می‌شوند تا در اقیانوس آرام کشیده نشوند.
+
+## اطلاعات تماس صفحهٔ «درباره»
+
+نام، معرفی، مهارت‌ها و سه راه ارتباطی (تلگرام، ایمیل، گیت‌هاب) از یک جا خوانده می‌شوند: `app/src/main/java/com/rasanet/vpn/BrandProfile.kt`. تا وقتی مقادیر آن فایل جای‌نگهدار هستند، یک خط هشدار در بیلد دیباگ زیر صفحهٔ درباره چاپ می‌شود.
+
 ## روی ویندوز
 
 فایل `gradlew.bat` را به‌جای `./gradlew` اجرا کنید. روی لینوکس و مک هم wrapper باید بیت اجرا را در Git نگه دارد:

@@ -65,6 +65,14 @@ import java.net.URL
 import kotlin.math.min
 import kotlin.math.roundToInt
 import com.rasanet.vpn.profiled
+import com.rasanet.vpn.ui.AboutScreen
+import com.rasanet.vpn.ui.BottomNavBar
+import com.rasanet.vpn.ui.MapPage
+import com.rasanet.vpn.ui.PageHost
+import com.rasanet.vpn.ui.SpeedSparkView
+import com.rasanet.vpn.world.GeoLocator
+import com.rasanet.vpn.world.GeoPoint
+import com.rasanet.vpn.world.WorldMapView
 
 class MainActivity : Activity() {
     private lateinit var orbitDial: PrismDialView
@@ -107,6 +115,29 @@ class MainActivity : Activity() {
     private lateinit var statusLed: View
     private lateinit var mainRoot: FrameLayout
     private lateinit var pageHost: FrameLayout
+
+    // ---- the second redesign ------------------------------------------------
+    /** Home-screen world map: one marker before a connect, a live route after. */
+    private lateinit var homeMap: WorldMapView
+    private lateinit var homeMapOrigin: TextView
+    private lateinit var homeMapExit: TextView
+    /** The live strip: real ↓/↑ rates, the measured ping, and their sparkline. */
+    private lateinit var liveDown: TextView
+    private lateinit var liveUp: TextView
+    private lateinit var livePing: TextView
+    private lateinit var liveSpark: SpeedSparkView
+    /** The four-tab bar: خانه · نقشه · تنظیمات · درباره. */
+    private lateinit var bottomNav: BottomNavBar
+    private var mapPage: MapPage? = null
+    private var aboutPage: AboutScreen? = null
+    /** Where the user is, as the internet sees them — the carrier address. */
+    @Volatile private var ownPlace: GeoPoint? = null
+    /** Where the tunnel comes out, once one is up. */
+    @Volatile private var exitPlace: GeoPoint? = null
+    /** Last measured round-trip, in ms. -1 means unknown; never a simulated value. */
+    @Volatile private var latencyMs: Int = -1
+    private var activeTab: Int = 0
+    private var systemBottomInset: Int = 0
     private lateinit var appUpdater: AppUpdater
     private var predictiveBackCallback: Any? = null
     private var selectedProtocol = Protocol.WIREGUARD
@@ -452,6 +483,7 @@ class MainActivity : Activity() {
                     // carrier's address when it finishes late.
                     ipRequest++
                     exitNodeCard.render(ip, null, isTunnelActive())
+                    syncMapPlaces(ip)
                     if (isTunnelActive()) updateNotificationHealth(ip = ip)
                     // The country is a property of the address, not of the link the
                     // question travels over, so it can be asked over the carrier.
@@ -600,6 +632,22 @@ class MainActivity : Activity() {
         // And the Smart Split fragment profiles, on the same triggers and the
         // same floor — see [SmartSplitSub]. Same shape: a 304 costs nothing.
         SmartSplitSub.refreshIfDue(this)
+
+        // ---- the new home identity ------------------------------------------
+        // Built before the console because the console composes them, and because
+        // every status broadcast reaches them through pushMapState() and
+        // updateLiveStrip() from the first frame onwards.
+        homeMap = WorldMapView(this, palette).apply {
+            setMode(WorldMapView.Mode.WORLD)
+        }
+        homeMapOrigin = label(Strings.t("Your location"), 10.5f, MUTED, TypefaceStyle.MEDIUM)
+        homeMapExit = label(Strings.t("Exit location"), 10.5f, MUTED, TypefaceStyle.MEDIUM).apply {
+            visibility = View.GONE
+        }
+        liveDown = label("0 KB/s", 15f, palette.mintText, TypefaceStyle.MEDIUM)
+        liveUp = label("0 KB/s", 15f, palette.violetText, TypefaceStyle.MEDIUM)
+        livePing = label("—", 15f, AMBER_TEXT, TypefaceStyle.MEDIUM)
+        liveSpark = SpeedSparkView(this, palette)
 
         // Prism console. Every control below is built in onCreate so a single
         // pass wires the whole screen; no XML layouts exist in this app.
@@ -758,14 +806,26 @@ class MainActivity : Activity() {
                 topMargin = insets.systemWindowInsetTop + dp(10)
                 header.layoutParams = this
             }
+            // The bottom margin is the system navigation bar PLUS the tab bar, or
+            // the last card of the console would sit underneath it: the console
+            // scrolls, so the margin is what decides where scrolling ends.
+            systemBottomInset = insets.systemWindowInsetBottom
+            if (::bottomNav.isInitialized) bottomNav.bottomInset = insets.systemWindowInsetBottom
             (consoleScroll.layoutParams as FrameLayout.LayoutParams).apply {
                 topMargin = insets.systemWindowInsetTop + dp(52)
-                bottomMargin = insets.systemWindowInsetBottom
+                bottomMargin = insets.systemWindowInsetBottom + dp(58)
                 consoleScroll.layoutParams = this
             }
             insets
         }
-        pageHost = FrameLayout(this).apply {
+        // A PageHost, not a plain FrameLayout: it reports what is stacked on it,
+        // which is how the tab bar knows to float above every page and how each
+        // page learns to keep its last row clear of the bar.
+        pageHost = PageHost(this).apply {
+            onChildrenChanged = { child ->
+                applyNavInset(child)
+                post { updateTabChrome() }
+            }
             setBackgroundColor(CANVAS)
             // Same language mirror as mainRoot below, but on the actual root:
             // Settings and every other page are children of pageHost, NOT of
@@ -783,6 +843,26 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ))
         }
+        // The tab bar is a sibling of the stack, not part of any page, and its
+        // translationZ lifts it above pages added later — otherwise the first
+        // settings screen would cover it, because FrameLayout draws in child
+        // order and every page is added after this.
+        bottomNav = BottomNavBar(
+            this,
+            palette,
+            listOf(
+                BottomNavBar.Item(Strings.t("Home"), R.drawable.ic_nav_home),
+                BottomNavBar.Item(Strings.t("Map"), R.drawable.ic_nav_map),
+                BottomNavBar.Item(Strings.t("Settings"), R.drawable.ic_settings),
+                BottomNavBar.Item(Strings.t("About"), R.drawable.ic_nav_about),
+            ),
+        ) { index -> onTabSelected(index) }
+        pageHost.addView(bottomNav, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM,
+        ))
+        bottomNav.translationZ = dp(24).toFloat()
         setContentView(pageHost)
         configureSystemBars()
         showOpeningOverlay()
@@ -910,6 +990,10 @@ class MainActivity : Activity() {
         val overlay = FrameLayout(this).apply {
             setBackgroundColor(CANVAS)
             isClickable = true
+            // Marks it as "not a page": applyNavInset() skips anything that already
+            // carries a tag, and the splash must stay centred on the real screen
+            // rather than on the area above the tab bar.
+            tag = NO_NAV_INSET
         }
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.rasanet_splash_logo)
@@ -973,7 +1057,7 @@ class MainActivity : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 pingInFlight = false
                 if (request == latencyRequest && isTunnelActive()) {
-                    chipLatency.text = result.second?.let { Strings.tf("Latency %s ms", it.toInt()) } ?: Strings.t("Latency n/a")
+                    setLatency(result.second?.toInt())
                     val reachable = result.second
                     // Bytes moved since the previous judgement, taken before the
                     // branches below because both of them need it.
@@ -1292,7 +1376,7 @@ class MainActivity : Activity() {
                             runOnUiThread {
                                 if (isFinishing || isDestroyed) return@runOnUiThread
                                 if (request != verifyRequest) return@runOnUiThread
-                                probe?.let { chipLatency.text = Strings.tf("Latency %s ms", it.second.toInt()) }
+                                probe?.let { setLatency(it.second.toInt()) }
                             }
                         }.start()
                     } else {
@@ -1323,7 +1407,7 @@ class MainActivity : Activity() {
                     ConnectionLog.record("Reachability probe passed in $attempts attempt(s) — ${verified.first}")
                     consecutiveFakeWireguard = 0
                     showConnected()
-                    chipLatency.text = Strings.tf("Latency %s ms", verified.second.toInt())
+                    setLatency(verified.second.toInt())
                     // Second opinion, from inside the tunnel. A probe that rode
                     // the carrier link proves nothing about the TUN, so if the
                     // core has still not moved a single byte after the settle
@@ -1599,6 +1683,15 @@ class MainActivity : Activity() {
         clipChildren = false
         clipToPadding = false
 
+        // The map is the first thing on the screen now: before a connect it
+        // answers "where does the internet think I am", after one it answers
+        // "where does my traffic come out". Everything below is the machinery
+        // for the tunnel that makes the second answer possible.
+        addView(createMapCard(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(132),
+        ).apply { topMargin = dp(2) })
+
         addView(orbitDial, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1650,16 +1743,19 @@ class MainActivity : Activity() {
             topMargin = dp(2)
         })
 
-        val tiles = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(tileDown, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(9) })
-            addView(tileUp, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(0); rightMargin = dp(9) })
-            addView(tileSpeed, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(0) })
-        }
-        addView(tiles, LinearLayout.LayoutParams(
+        // One line of live truth under the dial: ↓ and ↑ as measured right now,
+        // then the round-trip from the last real probe. This replaces the three
+        // metric tiles, which showed session totals and one combined rate — the
+        // split, instantaneous pair is what actually answers "how fast is it".
+        addView(createLiveStrip(), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = dp(14) })
+        ).apply { topMargin = dp(12) })
+
+        // The three metric tiles used to sit here. The live strip above carries
+        // the same counters in less height and with the two rates separated; the
+        // tile objects are still built (see renderHomeMetrics) but no longer laid
+        // out, and the strip's own tap opens the traffic monitor in their place.
 
         addView(exitNodeCard, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1705,12 +1801,385 @@ class MainActivity : Activity() {
         // duplicated as a Settings row, SCAN MODE only applies to MASQUE and
         // WireGuard, and LOG is where you go after something has gone wrong.
 
-        // Fills the gap that used to sit between the action bar and the bottom
-        // inset. Weight is one Path; it only animates while connected.
-        addView(footerWave, LinearLayout.LayoutParams(
+        // The footer wave that used to fill the gap under the action bar is gone:
+        // that gap is the tab bar's now, and a second animated ornament competing
+        // with a live map is exactly the noise this redesign removes. The view is
+        // still built — showConnected() lights it — it is simply not laid out.
+    }
+
+    // ======================================================================
+    // The second redesign: map, live strip, four tabs
+    // ======================================================================
+
+    /**
+     * The map card at the top of the home screen.
+     *
+     * It is a map first and a shortcut second: the whole card opens the نقشه tab,
+     * because the card can only show the corridor and the tab can show the
+     * corridor *and* the numbers behind it. Both markers are annotated with the
+     * same text the map tab uses, so the card never looks like a decorative
+     * graphic — "IR · Tehran" before a connect, "DE · Frankfurt" after one.
+     */
+    private fun createMapCard(): View {
+        val card = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(SURFACE)
+                setStroke(dp(1), Sculpt.withAlpha(primary, 0.42f))
+            }
+            // The map paints to its own edges; the corner radius is only honest if
+            // the canvas is clipped to it.
+            clipToOutline = true
+            isClickable = true
+            isFocusable = true
+            contentDescription = Strings.t("Map")
+            setOnClickListener { onTabSelected(1) }
+        }
+        card.addView(homeMap, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(44),
-        ).apply { topMargin = dp(8) })
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        card.addView(
+            mapChip(homeMapOrigin),
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START,
+            ).apply {
+                leftMargin = dp(12)
+                topMargin = dp(12)
+            },
+        )
+        card.addView(
+            mapChip(homeMapExit),
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END,
+            ).apply {
+                rightMargin = dp(12)
+                topMargin = dp(12)
+            },
+        )
+        return card
+    }
+
+    /** Gives a text view the translucent chip treatment the map labels use. */
+    private fun mapChip(chip: TextView): TextView = chip.apply {
+        setTextColor(Sculpt.withAlpha(INK, 0.9f))
+        letterSpacing = spacing(0.04f)
+        setPadding(dp(9), dp(5), dp(9), dp(5))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(9).toFloat()
+            setColor(Sculpt.withAlpha(CANVAS, 0.78f))
+            setStroke(dp(1), Sculpt.withAlpha(INK, 0.12f))
+        }
+    }
+
+    /**
+     * The live strip: ↓ and ↑ as measured a moment ago, plus the last real ping.
+     *
+     * Three numbers, one line, no chrome — this is the answer to "how fast is it"
+     * and it has to be readable at a glance while the dial above it is animating.
+     * The sparkline underneath is the same data over the last minute, which is the
+     * part a single figure cannot show. The whole strip opens the traffic monitor.
+     */
+    private fun createLiveStrip(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(SURFACE_VARIANT)
+                setStroke(dp(1), Sculpt.withAlpha(INK, 0.14f))
+            }
+            setPadding(dp(14), dp(9), dp(14), dp(8))
+            isClickable = true
+            isFocusable = true
+            contentDescription = Strings.t("Live speed")
+            setOnClickListener { openTrafficMonitorScreen() }
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(
+            liveCell("↓", Strings.t("Download"), liveDown, palette.mintText),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        row.addView(
+            liveCell("↑", Strings.t("Upload"), liveUp, palette.violetText),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        row.addView(
+            liveCell("•", Strings.t("Ping"), livePing, AMBER_TEXT),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        card.addView(row, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        card.addView(liveSpark, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(20),
+        ).apply { topMargin = dp(6) })
+        return card
+    }
+
+    private fun liveCell(glyph: String, title: String, value: TextView, accent: Int): View {
+        val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(label(glyph, 10f, accent, TypefaceStyle.MEDIUM).apply {
+            setPadding(0, 0, dp(3), 0)
+        })
+        head.addView(label(title.uppercase(), 9.5f, Sculpt.withAlpha(MUTED, 0.9f), TypefaceStyle.MEDIUM).apply {
+            letterSpacing = spacing(0.08f)
+        })
+        cell.addView(head)
+        cell.addView(value, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(3) })
+        return cell
+    }
+
+    /**
+     * Repaint the strip from the counters the service just broadcast.
+     *
+     * Called from [renderHomeMetrics], which runs on every traffic broadcast, so it
+     * must stay cheap: three text assignments and one array write.
+     */
+    private fun updateLiveStrip() {
+        if (!::liveDown.isInitialized) return
+        liveDown.text = rateText(trafficSpeedRx)
+        liveUp.text = rateText(trafficSpeedTx)
+        livePing.text = if (latencyMs > 0) "$latencyMs ms" else "—"
+        liveSpark.push(trafficSpeedRx, trafficSpeedTx)
+        val live = tunnelIsUp()
+        mapPage?.update(ownPlace, if (live) exitPlace else null, live, latencyMs, trafficSpeedRx, trafficSpeedTx)
+    }
+
+    /** Bytes per second, in the units the strip and the map tab both use. */
+    private fun rateText(bytesPerSecond: Long): String = when {
+        bytesPerSecond <= 0L -> "0 KB/s"
+        bytesPerSecond < 1_024L -> "$bytesPerSecond B/s"
+        bytesPerSecond < 1_048_576L -> "${bytesPerSecond / 1_024L} KB/s"
+        else -> String.format(Locale.US, "%.1f MB/s", bytesPerSecond / 1_048_576.0)
+    }
+
+    /** True while a tunnel is up, whether or not the health check has finished. */
+    private fun tunnelIsUp(): Boolean =
+        isTunnelActive() || visualState == PrismDialView.State.CONNECTED
+
+    /**
+     * Ask where [ip] is, and put the answer on the map.
+     *
+     * Which marker it lands on is decided by the tunnel state, not by the caller:
+     * the same housekeeping runs for the exit address read from the core and for
+     * the address our own HTTP probe sees, and that difference — inside the tunnel
+     * or not — is exactly what separates "you are here" from "you come out there".
+     * The lookup is a blocking HTTPS call, so it runs on its own thread; the
+     * answer is dropped when the activity is gone.
+     */
+    private fun syncMapPlaces(ip: String) {
+        val address = ip.trim()
+        if (address.isEmpty() || address == "IP unavailable" || !IP_ADDRESS.matches(address)) return
+        val tunnel = tunnelIsUp()
+        Thread {
+            val place = GeoLocator.locate(address) ?: return@Thread
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (tunnel) exitPlace = place else ownPlace = place
+                pushMapState()
+            }
+        }.start()
+    }
+
+    /** Put the current places on the home map and on the map tab. */
+    private fun pushMapState() {
+        if (!::homeMap.isInitialized) return
+        val live = tunnelIsUp()
+        val destination = if (live) exitPlace else null
+        homeMap.setRoute(ownPlace, destination, live)
+        homeMapOrigin.text = placeLabel(ownPlace, Strings.t("Your location"))
+        homeMapExit.text = placeLabel(destination, Strings.t("Exit location"))
+        homeMapExit.visibility = if (destination == null) View.GONE else View.VISIBLE
+        mapPage?.update(ownPlace, destination, live, latencyMs, trafficSpeedRx, trafficSpeedTx)
+    }
+
+    private fun placeLabel(place: GeoPoint?, fallback: String): String {
+        if (place == null) return fallback
+        val country = if (place.hasCountry) place.country else Strings.t("Location unknown")
+        val city = if (place.city.length > 14) place.city.take(13) + "…" else place.city
+        return if (city.isEmpty()) country else "$country · $city"
+    }
+
+    /**
+     * Record a real measured round-trip.
+     *
+     * Every latency number in the app now enters through here — the connect-time
+     * probe, the periodic health check and the tap on the chip — so the strip, the
+     * chip and the map tab can never disagree, and none of them can show a figure
+     * that nothing measured.
+     */
+    private fun setLatency(millis: Int?) {
+        latencyMs = millis ?: -1
+        if (::chipLatency.isInitialized) {
+            chipLatency.text = if (millis == null) {
+                Strings.t("Latency n/a")
+            } else {
+                Strings.tf("Latency %s ms", millis)
+            }
+        }
+        updateLiveStrip()
+        pushMapState()
+    }
+
+    /** No measurement is current: after a teardown, or before a connect. */
+    private fun clearLatency() {
+        latencyMs = -1
+        if (::chipLatency.isInitialized) chipLatency.text = Strings.t("Latency —")
+        updateLiveStrip()
+        pushMapState()
+    }
+
+    // ------------------------------------------------------------------- tabs
+
+    /**
+     * Navigate to one of the four tabs.
+     *
+     * The tab bar is visible over every page, so a tap can arrive from anywhere in
+     * the stack. Whatever was open underneath is unwound first, one layer per
+     * [handleBack] call, because each page's own close routine is what clears its
+     * flags and stops its timers — removing the views directly would leave the
+     * activity believing a page was still open.
+     */
+    private fun onTabSelected(index: Int) {
+        activeTab = index
+        var guard = 0
+        while (guard++ < 8 && mapPage == null && aboutPage == null && handleBack()) {
+            // One layer per iteration; handleBack() flips its flag synchronously.
+        }
+        when (index) {
+            0 -> {
+                closeMapPage()
+                closeAboutPage()
+            }
+            1 -> {
+                closeAboutPage()
+                openMapPage()
+            }
+            2 -> {
+                closeMapPage()
+                closeAboutPage()
+                openSettingsScreen()
+            }
+            else -> {
+                closeMapPage()
+                openAboutPage()
+            }
+        }
+        if (::bottomNav.isInitialized) bottomNav.select(index)
+    }
+
+    private fun openMapPage() {
+        if (mapPage != null) return
+        val page = MapPage(this, palette) { onTabSelected(0) }
+        val live = tunnelIsUp()
+        page.update(ownPlace, if (live) exitPlace else null, live, latencyMs, trafficSpeedRx, trafficSpeedTx)
+        mapPage = page
+        pageHost.addView(page, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        animatePageOpen(page)
+    }
+
+    private fun closeMapPage() {
+        val page = mapPage ?: return
+        mapPage = null
+        animatePageClose(page) { }
+    }
+
+    private fun openAboutPage() {
+        if (aboutPage != null) return
+        val page = AboutScreen(
+            this,
+            palette,
+            { onTabSelected(0) },
+            {
+                // Support lives inside About now: the donate page is about the
+                // project, not about the tunnel, so it belongs behind the tab
+                // that talks about the project.
+                onTabSelected(0)
+                openDonateScreen()
+            },
+        )
+        aboutPage = page
+        pageHost.addView(page, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        animatePageOpen(page)
+    }
+
+    private fun closeAboutPage() {
+        val page = aboutPage ?: return
+        aboutPage = null
+        animatePageClose(page) { }
+    }
+
+    /** The top-most page that is not the tab bar or a page mid-close. */
+    private fun topPage(): View? {
+        if (!::pageHost.isInitialized) return null
+        for (index in pageHost.childCount - 1 downTo 0) {
+            val child = pageHost.getChildAt(index)
+            if (::bottomNav.isInitialized && child === bottomNav) continue
+            if (child in closingPages) continue
+            return child
+        }
+        return null
+    }
+
+    /** Keep the bar's highlight on the tab that owns whatever is on screen. */
+    private fun updateTabChrome() {
+        if (!::bottomNav.isInitialized) return
+        val tab = when (topPage()) {
+            mainRoot -> 0
+            mapPage -> 1
+            aboutPage -> 3
+            settingsPage -> 2
+            // A page that belongs to no tab (logs, scanner, an app picker) keeps
+            // whatever was lit: it was reached from a tab and Back returns there.
+            else -> activeTab
+        }
+        activeTab = tab
+        bottomNav.select(tab)
+    }
+
+    /**
+     * Lift a page's bottom edge clear of the tab bar.
+     *
+     * Every page is a full-screen FrameLayout added to [pageHost], and the bar
+     * floats above them; without this the last row of every page sits underneath
+     * it. Padding on the page root rather than a margin keeps the page's own
+     * background painting to the screen edge.
+     */
+    private fun applyNavInset(page: View) {
+        if (!::bottomNav.isInitialized) return
+        if (page === mainRoot || page === bottomNav) return
+        // Applied once per page: `tag` holds the original bottom padding, so a page
+        // re-added after a rotation does not accumulate insets.
+        if (page.tag != null) return
+        page.tag = page.paddingBottom
+        page.setPadding(
+            page.paddingLeft,
+            page.paddingTop,
+            page.paddingRight,
+            page.paddingBottom + dp(58) + systemBottomInset,
+        )
     }
 
     private fun refreshPublicIp(resetRetry: Boolean = true) {
@@ -1814,6 +2283,9 @@ class MainActivity : Activity() {
                 }
                 ipRetryAttempt = 0
                 exitNodeCard.render(ip, country.takeIf { it.isNotBlank() }, isTunnelActive())
+                // The same address, now with a latitude and longitude: before a
+                // connect this is the user's own city, after one it is the exit.
+                syncMapPlaces(ip)
                 if (isTunnelActive() && ip != "IP unavailable") {
                     updateNotificationHealth(ip = ip)
                     // Tor is the case that needs this: Cloudflare reports loc=T1
@@ -1983,6 +2455,7 @@ class MainActivity : Activity() {
                 if (country.isNullOrBlank()) return@runOnUiThread
                 coreExitCountry = country
                 exitNodeCard.render(ip, country, isTunnelActive())
+                syncMapPlaces(ip)
                 // The notification names the exit country too. Psiphon reports
                 // its own through onConnectedServerRegion and wins; this is the
                 // fallback for transports that cannot self-report.
@@ -7956,6 +8429,11 @@ class MainActivity : Activity() {
 
     private fun handleBack(): Boolean {
         when {
+            // The two tab pages are the newest layer, so they are answered first
+            // — otherwise Back from the map would fall through to whatever
+            // settings screen happened to still be in the stack.
+            mapPage != null -> onTabSelected(0)
+            aboutPage != null -> onTabSelected(0)
             splitTunnelAppsPage != null -> closeSplitTunnelAppsScreen()
             splitTunnelPage != null -> closeSplitTunnelScreen()
             trafficMonitorPage != null -> closeTrafficMonitorScreen()
@@ -8859,7 +9337,7 @@ class MainActivity : Activity() {
         ipRefreshPending = false
         ipRetryHandler.removeCallbacks(ipRetryRunnable)
         latencyRequest++
-        chipLatency.text = Strings.t("Latency —")
+        clearLatency()
         visualState = PrismDialView.State.CONNECTING
         orbitDial.state = visualState
         renderStatusLed()
@@ -8919,6 +9397,7 @@ class MainActivity : Activity() {
             else -> Strings.tf("%s tunnel is active", selectedProtocol.label)
         }
         footerWave.setLit(true)
+        latencyMs = -1
         chipLatency.text = Strings.t("Latency …")
         startSessionTimer(restored)
         setModeEnabled(false)
@@ -8941,7 +9420,7 @@ class MainActivity : Activity() {
         connectionTitle.text = Strings.t("Connection degraded")
         connectionDetail.text = Strings.t("Tunnel is active; HTTP health check failed")
         footerWave.setLit(false)
-        chipLatency.text = Strings.t("Latency n/a")
+        setLatency(null)
     }
 
     private fun showFailure(detail: String? = null) {
@@ -8950,7 +9429,7 @@ class MainActivity : Activity() {
         // Belongs to the tunnel that just died; keeping it would show a stale exit
         // next to a failure message.
         clearCoreExitIp()
-        chipLatency.text = Strings.t("Latency —")
+        clearLatency()
         visualState = PrismDialView.State.FAILED
         exitLookupAllowed = false
         orbitDial.state = visualState
@@ -8968,7 +9447,7 @@ class MainActivity : Activity() {
         cancelVerification()
         clearCoreExitIp()
         stopAutoPing()
-        chipLatency.text = Strings.t("Latency —")
+        clearLatency()
         visualState = PrismDialView.State.DISCONNECTED
         exitLookupAllowed = true
         orbitDial.state = visualState
@@ -9021,6 +9500,13 @@ class MainActivity : Activity() {
         tileUp.resetBars()
         tileSpeed.resetBars()
         exitNodeCard.resetSpark()
+        // The strip is what is actually on screen; clearing the tiles but leaving
+        // a sparkline behind would show a dead tunnel with a history it no longer
+        // has.
+        if (::liveSpark.isInitialized) {
+            liveSpark.clear()
+            updateLiveStrip()
+        }
     }
 
     /** Splits a byte count into a scaled number and its unit for the tiles. */
@@ -9049,20 +9535,28 @@ class MainActivity : Activity() {
     private fun renderHomeMetrics() {
         val (downValue, downUnit) = scaleBytes(trafficRx)
         val (upValue, upUnit) = scaleBytes(trafficTx)
-        tileDown.setValue(downValue, downUnit)
-        tileUp.setValue(upValue, upUnit)
+        if (tileDown.parent != null) {
+            tileDown.setValue(downValue, downUnit)
+            tileUp.setValue(upValue, upUnit)
+        }
         val combined = trafficSpeedRx + trafficSpeedTx
         val (speedValue, speedUnit) = scaleSpeed(combined)
-        tileSpeed.setValue(speedValue, speedUnit)
+        if (tileSpeed.parent != null) tileSpeed.setValue(speedValue, speedUnit)
         // Bars are relative to a 512 KB/s ceiling — a realistic mobile-tunnel
         // full scale. The old 4 MB/s ceiling squashed every real sample into the
         // bottom 5% of the sparkline, so the bars never visibly moved.
         val ceiling = 512.0
         val kbPerSecond = combined / 1_024.0
-        tileDown.push((trafficSpeedRx / 1_024.0 / ceiling).toFloat().coerceIn(0.04f, 1f))
-        tileUp.push((trafficSpeedTx / 1_024.0 / ceiling).toFloat().coerceIn(0.04f, 1f))
-        tileSpeed.push((kbPerSecond / ceiling).toFloat().coerceIn(0.04f, 1f))
+        // The three metric tiles are no longer laid out (the live strip replaced
+        // them), but they are still built, so only drive them while attached —
+        // a detached view would otherwise run its bar animators off-screen.
+        if (tileDown.parent != null) {
+            tileDown.push((trafficSpeedRx / 1_024.0 / ceiling).toFloat().coerceIn(0.04f, 1f))
+            tileUp.push((trafficSpeedTx / 1_024.0 / ceiling).toFloat().coerceIn(0.04f, 1f))
+            tileSpeed.push((kbPerSecond / ceiling).toFloat().coerceIn(0.04f, 1f))
+        }
         exitNodeCard.pushSample((kbPerSecond / ceiling).toFloat().coerceIn(0.04f, 1f))
+        updateLiveStrip()
     }
 
     private fun setModeEnabled(enabled: Boolean) {
@@ -10058,6 +10552,8 @@ class MainActivity : Activity() {
 
     private companion object {
         const val VPN_REQUEST = 100
+        /** Tag on a view that is NOT a page — the splash overlay. See applyNavInset. */
+        const val NO_NAV_INSET = "rasanet:no-nav-inset"
         const val NOTIFICATION_PERMISSION_REQUEST = 101
         const val BACKUP_EXPORT_REQUEST = 102
         const val BACKUP_IMPORT_REQUEST = 103

@@ -898,6 +898,31 @@ object Strings {
         "Freedom — direct" to Triple("Freedom — direct", "آزادی — مستقیم", "自由 — 直连"),
         "Through your V2Ray config" to Triple("Through your V2Ray config", "از طریق کانفیگ V2Ray شما", "通过你的 V2Ray 配置"),
         "Freedom — dial direct" to Triple("Freedom — dial direct", "آزادی — اتصال مستقیم", "自由 — 直连拨号"),
+
+        // --- the second redesign: four tabs and the map -----------------------
+        "Home" to Triple("Home", "خانه", "首页"),
+        "Map" to Triple("Map", "نقشه", "地图"),
+        "About" to Triple("About", "درباره", "关于"),
+        "Telegram" to Triple("Telegram", "تلگرام", "Telegram"),
+        "GitHub" to Triple("GitHub", "گیت‌هاب", "GitHub"),
+        "Your location" to Triple("Your location", "موقعیت شما", "你的位置"),
+        "Exit location" to Triple("Exit location", "موقعیت خروج", "出口位置"),
+        "Live speed" to Triple("Live speed", "سرعت زنده", "实时速度"),
+        "Route" to Triple("Route", "مسیر", "线路"),
+        "No route yet" to Triple("No route yet", "هنوز مسیری نیست", "尚未建立线路"),
+        "Connect to trace the route" to Triple("Connect to trace the route", "برای رسم مسیر وصل شوید", "连接后显示线路"),
+        "Distance" to Triple("Distance", "فاصله", "距离"),
+        "Ping" to Triple("Ping", "پینگ", "延迟"),
+        "Location unknown" to Triple("Location unknown", "موقعیت نامعلوم", "位置未知"),
+        "Locating…" to Triple("Locating…", "در حال تعیین موقعیت…", "正在定位…"),
+        "About the developer" to Triple("About the developer", "درباره سازنده", "关于开发者"),
+        "Say hello" to Triple("Say hello", "سلام بده", "联系我"),
+        "Open to freelance work" to Triple("Open to freelance work", "آماده همکاری و پروژه", "接受自由项目"),
+        "Skills" to Triple("Skills", "مهارت‌ها", "技能"),
+        "Copy link" to Triple("Copy link", "کپی لینک", "复制链接"),
+        "Link copied" to Triple("Link copied", "لینک کپی شد", "链接已复制"),
+        "Support the project" to Triple("Support the project", "حمایت از پروژه", "支持项目"),
+        "Live" to Triple("Live", "زنده", "实时"),
     )
 
     /** Translate [key] into the active language, falling back to English. */
