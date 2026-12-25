@@ -84,6 +84,8 @@ Rules that keep the pair honest:
 3. **No gradients as brand.** Sculpt's body gradients exist to fake glass. Nothing else is
    gradient-filled, and violet is never used as a full-page wash.
 
+![RasaNet — Prism design sheet](docs/design-preview.png)
+
 ## Icon and splash
 
 - Artwork: `docs/logo.png` (1024²) is the master, `docs/logo-512.png` the downsample.

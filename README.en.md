@@ -135,6 +135,8 @@ RasaNet's visual system is called **Prism**: a graphite console lit by violet, w
 to a glowing destination. Two themes ship, **Graphite** (dark, default) and **Frost** (light,
 cool grey-lavender page with white cards). Both are user-selectable in Settings ▸ Appearance.
 
+![RasaNet Prism design sheet](docs/design-preview.png)
+
 The palette is not decorative: every accent has a separate text-safe variant, so labels keep
 4.5:1 or better on the card, the page and a selected row, while the vivid hue is used for
 shapes only. [DESIGN.md](DESIGN.md) is the contract — values, icon geometry, contrast

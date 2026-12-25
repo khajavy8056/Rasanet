@@ -593,7 +593,7 @@ class PrismDialView(
         // the rest of the rebrand read as a theme switch. Geometry is the same
         // 24x24 grid the launcher icon and the status-bar icon use (see
         // DESIGN.md), scaled to dp here so all four renderings are one mark.
-        drawRouteMark(canvas, cx, cy - dp(11) * geo, 1.55f * density * geo)
+        drawRouteMark(canvas, cx, cy - dp(12) * geo, 1.7f * density * geo)
 
         textPaint.typeface = labelTypeface
         textPaint.textAlign = Paint.Align.CENTER
@@ -622,17 +622,21 @@ class PrismDialView(
      * vector drawables (res/drawable/ic_notification.xml) so the dial, the
      * launcher monochrome layer and the status-bar icon can never drift apart.
      *
-     * The destination node is the only element that changes colour with state:
-     * accent when the tunnel is idle-ready, danger after a reported failure. The
-     * route and the two inner nodes stay muted shapes, which keeps the mark from
-     * shouting on a surface that already carries an arc, a halo and a caption.
+     * Colour hierarchy: the route, its start ring and the relay node are drawn in
+     * the palette's lavender (a dimmer sibling of the accent), and only the
+     * destination node gets the full accent plus a bloom. After a reported failure
+     * the whole mark goes danger, so "failed" is unambiguous and does not depend on
+     * the small node alone.
      */
     private fun drawRouteMark(canvas: Canvas, cx: Float, cy: Float, unit: Float) {
         fun gx(value: Float) = cx + (value - 12f) * unit
         fun gy(value: Float) = cy + (value - 12f) * unit
 
         val failed = state == State.FAILED
-        val routeColor = Sculpt.withAlpha(palette.muted, 0.9f)
+        // Lavender route, bright violet destination. Not grey: at this size a grey
+        // diagonal reads as noise, and the mark is the one place in the app where
+        // the brand colour has to be recognisable at a glance.
+        val routeColor = if (failed) Sculpt.withAlpha(palette.danger, 0.85f) else Sculpt.withAlpha(palette.violet, 0.75f)
         val destinationColor = if (failed) palette.danger else palette.primary
 
         paint.style = Paint.Style.STROKE
