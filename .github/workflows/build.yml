@@ -284,30 +284,83 @@ jobs:
             app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
           if-no-files-found: error
 
+      # The one file that installs on ANY device. The ABI splitter emits it
+      # because app/build.gradle.kts sets isUniversalApk = true, and it carries
+      # arm64-v8a + armeabi-v7a + x86_64 in a single APK — so it is the right
+      # download for somebody who does not know, or does not want to think
+      # about, which CPU their phone has.
+      #
+      # It is bigger than the arm64 split by the two extra ABI sets (~145 MB vs
+      # ~60 MB) because every ABI's native libraries are inside and, with
+      # useLegacyPackaging on (required for Tor's exec()), all of them are
+      # extracted at install time. That trade is the user's to make: the release
+      # carries both files.
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.mode.outputs.signed == 'true' && 'universal-apk' || 'universal-apk-debug' }}
+          path: |
+            app/build/outputs/apk/release/app-universal-release.apk
+            app/build/outputs/apk/debug/app-universal-debug.apk
+          if-no-files-found: error
+
+      # A missing universal APK must be loud: publishing only the arm64 file is
+      # exactly the situation that left "why is there only a 64-bit build?"
+      # unanswered, and it would otherwise pass silently.
+      - name: Confirm the universal APK was produced
+        run: |
+          ls -lh app/build/outputs/apk/*/*.apk
+          count=$(ls app/build/outputs/apk/*/app-universal-*.apk 2>/dev/null | wc -l)
+          if [ "$count" -eq 0 ]; then
+            echo "::error title=No universal APK::Gradle produced no app-universal-*.apk; check splits.abi.isUniversalApk and -PtargetAbi"
+            exit 1
+          fi
+
   publish:
-    # Opt-in, and only on a manual dispatch: it turns the arm64 APK into a
-    # pre-release so the build can be installed from a phone without digging
-    # through the Actions tab. A pre-release is deliberate — these APKs are
-    # debug-signed unless the signing secrets are configured, so they must never
-    # look like the project's official release.
+    # Opt-in, and only on a manual dispatch: it turns the build into a
+    # pre-release so it can be installed from a phone without digging through
+    # the Actions tab. A pre-release is deliberate — these APKs are debug-signed
+    # unless the signing secrets are configured, so they must never look like
+    # the project's official release.
+    #
+    # Both the universal APK and the arm64 split are published. The universal
+    # one is the answer to "it has to install on every phone"; the arm64 one is
+    # less than half its download size for the phones that can use it.
     needs: build
     if: github.event_name == 'workflow_dispatch' && inputs.publish_preview
     runs-on: ubuntu-latest
     steps:
+      - name: Download universal APK
+        uses: actions/download-artifact@v4
+        with:
+          pattern: universal-apk*
+          merge-multiple: true
+          path: dist/universal
+
       - name: Download arm64 APK
         uses: actions/download-artifact@v4
         with:
           pattern: arm64-v8a-apk*
           merge-multiple: true
-          path: dist
+          path: dist/arm64
 
       - name: Create pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          APK=$(find dist -name '*.apk' | head -n 1)
-          test -n "$APK" || { echo 'no APK in the artifact' >&2; exit 1; }
+          find dist -name '*.apk' -printf '%p  %s bytes\n'
+          UNIVERSAL=$(find dist/universal -name 'app-universal-*.apk' | head -n 1)
+          ARM=$(find dist/arm64 -name 'app-arm64-v8a-*.apk' | head -n 1)
+          test -n "$ARM" || { echo 'no arm64 APK in the artifact' >&2; exit 1; }
+          cp "$ARM" RasaNet-arm64-v8a.apk
+          ASSETS="RasaNet-arm64-v8a.apk"
+          if [ -n "$UNIVERSAL" ]; then
+            cp "$UNIVERSAL" RasaNet-universal.apk
+            ASSETS="RasaNet-universal.apk $ASSETS"
+          else
+            echo "::warning title=No universal APK::publishing the arm64 split only"
+          fi
           TAG="v1.0.0-preview.${{ github.run_number }}"
           note="Automated preview build of \`${{ github.sha }}\`."
           if [ "${{ needs.build.outputs.signed }}" = "true" ]; then
@@ -315,7 +368,18 @@ jobs:
           else
             note="$note **Debug-signed** (no release keystore configured): installable, not shippable."
           fi
-          gh release create "$TAG" "$APK" \
+          note="$note
+
+          | file | CPUs it runs on | size |
+          |---|---|---|
+          | \`RasaNet-universal.apk\` | arm64-v8a, armeabi-v7a, x86_64 — every current phone and emulator | ~145 MB |
+          | \`RasaNet-arm64-v8a.apk\` | arm64-v8a only — phones from about 2016 onwards | ~60 MB |
+
+          If you do not know which one your phone needs, take the universal APK: it
+          is the only file that cannot fail with \"app not installed\" because of the
+          CPU. The arm64 file is the same app with the other two CPU builds left
+          out, so it downloads less."
+          gh release create "$TAG" $ASSETS \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --prerelease \
