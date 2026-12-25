@@ -1,16 +1,85 @@
 name: Build Android APK
 
+# What this workflow produces
+# --------------------------
+# Two modes, decided by whether the signing secrets exist on the repository:
+#
+#   * **signed release** — the shipping build. Needs AETHERY_KEYSTORE_BASE64,
+#     AETHERY_KEYSTORE_PASSWORD, AETHERY_KEY_ALIAS, AETHERY_KEY_PASSWORD and
+#     RASANET_IDENTITY_RELAY_HMAC. Without the keystore there is nothing to sign
+#     with, and without the relay HMAC the APK cannot provision an identity
+#     through the relay, so this mode stays strict on purpose.
+#
+#   * **debug fallback** — a real, installable APK signed with the throwaway
+#     Android debug key, built automatically when the keystore secret is absent
+#     (a fresh clone of this repo, a PR from a fork, or a test build). It is not
+#     shippable, but it compiles the whole app — Kotlin, JNI, the Rust core and
+#     the packet engines — so the rest of the pipeline is verified either way.
+#
+# A run of the second kind says so in the job summary. Nothing silently ships an
+# unsigned or debug-signed artifact.
+
 on:
   push:
     branches: [ main, master, shard-rewrite ]
+  pull_request:
   workflow_dispatch:
+    inputs:
+      force_debug:
+        description: "Build the debug APK even if signing secrets are configured"
+        type: boolean
+        default: false
+
+concurrency:
+  # A second push to the same ref cancels the first: the APK build is expensive
+  # and only the newest commit matters. Signature verification is cheap.
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Secrets cannot be used in `if:` expressions, so they are lifted into the
+      # job environment once and every condition below tests `env.*` instead.
+      AETHERY_KEYSTORE_BASE64: ${{ secrets.AETHERY_KEYSTORE_BASE64 }}
+      AETHERY_KEYSTORE_PASSWORD: ${{ secrets.AETHERY_KEYSTORE_PASSWORD }}
+      AETHERY_KEY_ALIAS: ${{ secrets.AETHERY_KEY_ALIAS }}
+      AETHERY_KEY_PASSWORD: ${{ secrets.AETHERY_KEY_PASSWORD }}
+      RASANET_IDENTITY_RELAY_HMAC: ${{ secrets.RASANET_IDENTITY_RELAY_HMAC }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Decide build mode
+        id: mode
+        run: |
+          if [ "${{ inputs.force_debug }}" = "true" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "reason=force_debug input was set" >> "$GITHUB_OUTPUT"
+          elif [ -n "$AETHERY_KEYSTORE_BASE64" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "reason=signing secrets are configured" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "reason=AETHERY_KEYSTORE_BASE64 is not configured" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "### Build mode"
+            echo ""
+            if [ -n "$AETHERY_KEYSTORE_BASE64" ] && [ "${{ inputs.force_debug }}" != "true" ]; then
+              echo "Signed **release** APKs — the shipping build."
+            else
+              echo "**Debug** APKs signed with the throwaway debug key (installable, not shippable)."
+            fi
+            echo ""
+            if [ -z "$RASANET_IDENTITY_RELAY_HMAC" ]; then
+              echo "> **Note:** \`RASANET_IDENTITY_RELAY_HMAC\` is not set, so this APK ships"
+              echo "> without the relay HMAC. Identity provisioning falls back to the direct"
+              echo "> Cloudflare enrolment path; the relay ladder stays unavailable."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -43,11 +112,7 @@ jobs:
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
       - name: Setup signing keystore
-        env:
-          AETHERY_KEYSTORE_BASE64: ${{ secrets.AETHERY_KEYSTORE_BASE64 }}
-          AETHERY_KEYSTORE_PASSWORD: ${{ secrets.AETHERY_KEYSTORE_PASSWORD }}
-          AETHERY_KEY_ALIAS: ${{ secrets.AETHERY_KEY_ALIAS }}
-          AETHERY_KEY_PASSWORD: ${{ secrets.AETHERY_KEY_PASSWORD }}
+        if: steps.mode.outputs.signed == 'true'
         run: |
           echo "$AETHERY_KEYSTORE_BASE64" | base64 -d > release.keystore
           cat > keystore.env <<EOF
@@ -55,6 +120,7 @@ jobs:
           keyAlias=$AETHERY_KEY_ALIAS
           keyPassword=$AETHERY_KEY_PASSWORD
           EOF
+          test -s release.keystore || { echo 'decoded keystore is empty — check AETHERY_KEYSTORE_BASE64' >&2; exit 1; }
 
       - name: Build hev-socks5-tunnel (ndk-build)
         run: |
@@ -71,12 +137,9 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Release APKs
+      - name: Build signed release APKs
+        if: steps.mode.outputs.signed == 'true'
         env:
-          AETHERY_KEYSTORE_PASSWORD: ${{ secrets.AETHERY_KEYSTORE_PASSWORD }}
-          AETHERY_KEY_ALIAS: ${{ secrets.AETHERY_KEY_ALIAS }}
-          AETHERY_KEY_PASSWORD: ${{ secrets.AETHERY_KEY_PASSWORD }}
-          RASANET_IDENTITY_RELAY_HMAC: ${{ secrets.RASANET_IDENTITY_RELAY_HMAC }}
           # foojay can no longer serve JDK 21, so stop Gradle trying to fetch
           # one and use the JDK installed above. auto-detect is Gradle's default.
           ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: 'false'
@@ -88,7 +151,16 @@ jobs:
           # the stacktrace if the packaging task itself fails again.
           ./gradlew --no-parallel --max-workers=1 --stacktrace testReleaseUnitTest assembleRelease -PaetheryKeystore=release.keystore
 
+      - name: Build debug APKs
+        if: steps.mode.outputs.signed != 'true'
+        env:
+          ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: 'false'
+        run: |
+          echo "Building with the debug key: no release keystore available."
+          ./gradlew --no-parallel --max-workers=1 --stacktrace testDebugUnitTest assembleDebug
+
       - name: Verify APK signatures
+        if: steps.mode.outputs.signed == 'true'
         run: |
           SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           for apk in app/build/outputs/apk/release/*.apk; do
@@ -102,15 +174,42 @@ jobs:
             done
           done
 
+      - name: Verify APK signatures (debug key)
+        if: steps.mode.outputs.signed != 'true'
+        run: |
+          SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            "$SIGNER" verify --verbose "$apk" | head -n 12
+            grep -q "Verified using v2 scheme.*: true" <("$SIGNER" verify --verbose "$apk")
+          done
+
+      - name: Report APK sizes
+        run: |
+          {
+            echo "### Artifacts"
+            echo ""
+            echo "| file | size |"
+            echo "|---|---|"
+            find app/build/outputs/apk -name '*.apk' -printf '%p\t%s\n' 2>/dev/null \
+              | sort | while IFS=$'\t' read -r f size; do
+                  echo "| \`$(basename "$f")\` | $(awk -v s="$size" 'BEGIN{printf "%.1f MB", s/1048576}') |"
+                done
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: apks
-          path: app/build/outputs/apk/release/*.apk
+          name: ${{ steps.mode.outputs.signed == 'true' && 'apks' || 'apks-debug' }}
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
 
       - name: Upload ARM64 APK only
         uses: actions/upload-artifact@v4
         with:
-          name: arm64-v8a-apk
-          path: app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          name: ${{ steps.mode.outputs.signed == 'true' && 'arm64-v8a-apk' || 'arm64-v8a-apk-debug' }}
+          path: |
+            app/build/outputs/apk/release/app-arm64-v8a-release.apk
+            app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
           if-no-files-found: error
