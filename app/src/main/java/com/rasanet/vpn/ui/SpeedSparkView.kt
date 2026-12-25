@@ -102,8 +102,8 @@ class SpeedSparkView @JvmOverloads constructor(
         peak = maxOf(peak, 1024f)
 
         val step = w / (capacity - 1).toFloat()
-        drawSeries(canvas, down, step, h, peak, palette.mint, filled = true)
-        drawSeries(canvas, up, step, h, peak, palette.violet, filled = false)
+        drawSeries(canvas, down, step, h, peak, palette.mint, withFill = true)
+        drawSeries(canvas, up, step, h, peak, palette.violet, withFill = false)
     }
 
     private fun drawSeries(
@@ -113,7 +113,10 @@ class SpeedSparkView @JvmOverloads constructor(
         h: Float,
         peak: Float,
         color: Int,
-        filled: Boolean,
+        // NOT `filled`: that name belongs to the sample counter above, and letting
+        // this parameter reuse it turned the count into a Boolean (the compile
+        // errors were nine lines of "none of the following candidates").
+        withFill: Boolean,
     ) {
         path.reset()
         area.reset()
@@ -138,7 +141,7 @@ class SpeedSparkView @JvmOverloads constructor(
         area.lineTo(offset + (filled - 1) * step, h)
         area.close()
 
-        if (filled) {
+        if (withFill) {
             fill.shader = LinearGradient(
                 0f, 0f, 0f, h,
                 intArrayOf(withAlpha(color, 60), withAlpha(color, 0)),

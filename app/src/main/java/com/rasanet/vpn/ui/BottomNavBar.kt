@@ -71,7 +71,7 @@ class BottomNavBar(
         setWillNotDraw(false)
         minimumHeight = dp(58f)
         hairline.style = Paint.Style.STROKE
-        hairline.strokeWidth = dp(1f).coerceAtLeast(1f)
+        hairline.strokeWidth = dp(1f).toFloat().coerceAtLeast(1f)
 
         items.forEachIndexed { index, item ->
             val label = TextView(context).apply {
