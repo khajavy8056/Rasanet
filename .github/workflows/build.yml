@@ -97,6 +97,16 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Cache Gradle caches and wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -149,7 +159,9 @@ jobs:
           # IncrementalSplitterRunnable after compile/lint already passed.
           # Serialize packaging so split APK writers cannot race, and retain
           # the stacktrace if the packaging task itself fails again.
-          ./gradlew --no-parallel --max-workers=1 --stacktrace testReleaseUnitTest assembleRelease -PaetheryKeystore=release.keystore
+          set -o pipefail
+          ./gradlew --no-parallel --max-workers=1 --stacktrace testReleaseUnitTest assembleRelease \
+            -PaetheryKeystore=release.keystore 2>&1 | tee gradle.log
 
       - name: Build debug APKs
         if: steps.mode.outputs.signed != 'true'
@@ -157,7 +169,8 @@ jobs:
           ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: 'false'
         run: |
           echo "Building with the debug key: no release keystore available."
-          ./gradlew --no-parallel --max-workers=1 --stacktrace testDebugUnitTest assembleDebug
+          set -o pipefail
+          ./gradlew --no-parallel --max-workers=1 --stacktrace testDebugUnitTest assembleDebug 2>&1 | tee gradle.log
 
       - name: Verify APK signatures
         if: steps.mode.outputs.signed == 'true'
@@ -182,6 +195,42 @@ jobs:
             "$SIGNER" verify --verbose "$apk" | head -n 12
             grep -q "Verified using v2 scheme.*: true" <("$SIGNER" verify --verbose "$apk")
           done
+
+      - name: Report failure diagnostics
+        if: failure()
+        run: |
+          : > failure.txt
+          if [ -s gradle.log ]; then
+            {
+              echo "== first diagnostics =="
+              grep -nE '^(e: |FAILURE:|\* What went wrong:|Caused by:|> Task .* FAILED)' gradle.log | head -n 25
+              echo "== tail =="
+              tail -n 45 gradle.log
+            } >> failure.txt
+          else
+            echo "gradle.log is empty or absent — the failure was before the Gradle step." >> failure.txt
+          fi
+          python3 - <<'PY' >> failure.txt
+          import pathlib
+          print("(end of diagnostics)")
+          PY
+          python3 - <<'PY'
+          import pathlib, urllib.parse
+          text = pathlib.Path('failure.txt').read_text(errors='replace')
+          # GitHub annotations carry up to ~64 KB; keep the interesting part.
+          msg = urllib.parse.quote(text[-14000:], safe='')
+          print(f"::error title=Build failed::{msg}")
+          PY
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            gradle.log
+            failure.txt
+          if-no-files-found: ignore
 
       - name: Report APK sizes
         run: |
