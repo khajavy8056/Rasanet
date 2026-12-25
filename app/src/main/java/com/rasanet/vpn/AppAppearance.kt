@@ -1,3 +1,9 @@
+package com.rasanet.vpn
+
+import android.content.Context
+import android.graphics.Color
+import com.rasanet.vpn.profiled
+
 /**
  * The Prism palettes — one dark, one light, chosen by the user.
  *

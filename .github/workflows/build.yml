@@ -81,6 +81,13 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Catches the mistakes that otherwise surface as a wall of "Unresolved
+      # reference" errors halfway through compileDebugKotlin: a file that lost its
+      # package line, a straggler from the pre-rebrand package, a drawable the
+      # code references and the tree no longer has. Costs a second.
+      - name: Source sanity checks
+        run: python3 tools/check-sources.py
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
