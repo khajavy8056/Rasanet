@@ -6322,7 +6322,7 @@ class MainActivity : Activity() {
             addView(label(Strings.t("Donate"), 22f, INK, TypefaceStyle.MEDIUM).apply { setPadding(dp(4), 0, 0, 0) })
         })
         content.addView(label(
-            Strings.t("Thank you for supporting the development and upkeep of RasaNet. If this app helped you get through a filtered network, a small tip keeps the servers running and the updates coming."),
+            Strings.t("RasaNet runs the engine of the upstream MSN-GUARD project. If this app helped you get through a filtered network, a tip goes to the people who build that engine and keep its servers running."),
             14f, MUTED,
         ), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
