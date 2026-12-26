@@ -67,6 +67,7 @@ import kotlin.math.roundToInt
 import com.rasanet.vpn.profiled
 import com.rasanet.vpn.ui.AboutScreen
 import com.rasanet.vpn.ui.BottomNavBar
+import com.rasanet.vpn.ui.ConnectSlab
 import com.rasanet.vpn.ui.MapPage
 import com.rasanet.vpn.ui.PageHost
 import com.rasanet.vpn.ui.SpeedSparkView
@@ -76,6 +77,12 @@ import com.rasanet.vpn.world.WorldMapView
 
 class MainActivity : Activity() {
     private lateinit var orbitDial: PrismDialView
+
+    /**
+     * The wide connect control that replaced the dial on the first screen.
+     * Built in onCreate, wired to the same toggle as everything else.
+     */
+    private lateinit var connectSlab: ConnectSlab
     private lateinit var connectionTitle: TextView
     private lateinit var connectionDetail: TextView
     private lateinit var chipLatency: TextView
@@ -654,6 +661,24 @@ class MainActivity : Activity() {
         orbitDial = PrismDialView(this, palette).apply {
             setOnClickListener { toggleTunnel() }
         }
+        // The third design's connect control: a wide slab, not a dial. The dial
+        // object above still exists — the status broadcasts assign its state and
+        // its timer is the app's single formatted uptime — but it is never laid
+        // out, so nothing it draws ever reaches the screen.
+        connectSlab = ConnectSlab(this, palette).apply {
+            setOnClickListener { toggleTunnel() }
+            stateProvider = {
+                when (visualState) {
+                    PrismDialView.State.CONNECTED -> ConnectSlab.State.CONNECTED
+                    PrismDialView.State.CONNECTING -> ConnectSlab.State.CONNECTING
+                    PrismDialView.State.DEGRADED -> ConnectSlab.State.DEGRADED
+                    PrismDialView.State.FAILED -> ConnectSlab.State.FAILED
+                    PrismDialView.State.DISCONNECTED -> ConnectSlab.State.IDLE
+                }
+            }
+            titleProvider = { connectSlabTitle() }
+            detailProvider = { connectSlabDetail() }
+        }
         connectionTitle = label(
             textSize = if (localizedTypography) 25f else 21f,
             color = INK,
@@ -857,11 +882,18 @@ class MainActivity : Activity() {
                 BottomNavBar.Item(Strings.t("About"), R.drawable.ic_nav_about),
             ),
         ) { index -> onTabSelected(index) }
+        // Floating island: side and bottom margins are what make it an island,
+        // and bottomInset adds the system navigation bar height on top of the 10dp
+        // here when the insets arrive.
         pageHost.addView(bottomNav, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM,
-        ))
+        ).apply {
+            leftMargin = dp(14)
+            rightMargin = dp(14)
+            bottomMargin = dp(10)
+        })
         bottomNav.translationZ = dp(24).toFloat()
         setContentView(pageHost)
         configureSystemBars()
@@ -1538,18 +1570,21 @@ class MainActivity : Activity() {
         // opening splash; repeating it above a single connect button was upstream
         // furniture, not information. What belongs here is live state: a small
         // LED that mirrors the dial, plus the settings entry.
-        statusLed.layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply {
-            rightMargin = dp(8)
-        }
-        addView(statusLed, statusLed.layoutParams)
-        addView(label(Strings.t("RasaNet"), 13f, MUTED, TypefaceStyle.MEDIUM).apply {
-            letterSpacing = spacing(0.14f)
-        })
-        addView(label(appVersion(), 11f, MUTED).apply {
-            setSingleLine(true)
-            setPadding(dp(5), 0, 0, 0)
+        // The mark, then the wordmark: a violet rounded square with the initial,
+        // in the slot where the LED and the version used to sit. The LED moved to
+        // the end of the bar (it mirrors the slab's state) and the version moved
+        // to About, where it is information instead of decoration.
+        addView(label("R", 15f, primaryContainer, TypefaceStyle.MEDIUM).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = roundedBackground(primary, 9, Sculpt.lighten(primary, 0.22f))
+        }, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(9) })
+        addView(label(Strings.t("RasaNet"), 12.5f, INK, TypefaceStyle.MEDIUM).apply {
+            letterSpacing = spacing(0.26f)
+            includeFontPadding = false
         })
         addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+        addView(statusLed, LinearLayout.LayoutParams(dp(9), dp(9)).apply { marginEnd = dp(10) })
         addView(ImageView(this@MainActivity).apply {
             setImageResource(R.drawable.ic_settings)
             contentDescription = "تنظیمات"
@@ -1570,6 +1605,41 @@ class MainActivity : Activity() {
         // is the longer "WARP-on-WARP" which would not fit the rail cells.
         Protocol.WARP_IN_WARP -> Strings.t("WoW")
         else -> protocol.label
+    }
+
+    /**
+     * The word on the connect slab.
+     *
+     * One word per state, and deliberately different from [connectionTitle]:
+     * the title is a sentence about what just happened ("Handshake succeeded",
+     * "Auto Scan"), while this is the verb-adjacent state the switch is in. They
+     * are read at a glance from different places on the screen, so repeating the
+     * title here would be two names for one thing.
+     */
+    private fun connectSlabTitle(): String = when (visualState) {
+        PrismDialView.State.CONNECTED -> Strings.t("Connected")
+        PrismDialView.State.CONNECTING -> Strings.t("Connecting…")
+        PrismDialView.State.DEGRADED -> Strings.t("Connection degraded")
+        PrismDialView.State.FAILED -> Strings.t("Not connected")
+        PrismDialView.State.DISCONNECTED -> Strings.t("Tap to connect")
+    }
+
+    /**
+     * The muted line under [connectSlabTitle].
+     *
+     * Connected: transport and uptime, which is the pair the old dial put inside
+     * its ring. Every other state: whatever the service last said, because while
+     * connecting or failing the reason is the only thing worth reading.
+     */
+    private fun connectSlabDetail(): String = when (visualState) {
+        PrismDialView.State.CONNECTED -> {
+            val timer = orbitDial.timerText
+            if (timer.isBlank()) railLabel(selectedProtocol) else "${railLabel(selectedProtocol)} · $timer"
+        }
+        PrismDialView.State.CONNECTING,
+        PrismDialView.State.DEGRADED,
+        PrismDialView.State.FAILED -> connectionDetail.text?.toString().orEmpty()
+        PrismDialView.State.DISCONNECTED -> Strings.t("Auto Scan picks the fastest transport")
     }
 
     /** Status LED colour + glow for the header chip. */
@@ -1683,45 +1753,34 @@ class MainActivity : Activity() {
         clipChildren = false
         clipToPadding = false
 
-        // The map is the first thing on the screen now: before a connect it
-        // answers "where does the internet think I am", after one it answers
-        // "where does my traffic come out". Everything below is the machinery
-        // for the tunnel that makes the second answer possible.
-        addView(createMapCard(), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(132),
-        ).apply { topMargin = dp(2) })
-
-        addView(orbitDial, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply {
-            topMargin = dp(14)
-            // Cancel the console's 20dp side padding for this one child.
-            //
-            // The dial measures (RING + BLEED) * 2 so its glow has canvas to land
-            // on. The console's own padding would clamp that box and force the
-            // ring below its intended size; negative margins give the dial the
-            // full width back, so the ring keeps its size and the bleed still
-            // fits. clipToPadding=false (set above) is what lets it draw there.
-            leftMargin = -dp(20)
-            rightMargin = -dp(20)
-        })
-
-        // v1.8.7: English keeps the v1.8.5 margins exactly. fa/zh get a
-        // tighter block (title closer to the dial, detail closer to the title)
-        // to hand the reclaimed height back to the dial — see
-        // fitConsoleToViewport, which must net-neutral for English.
-        val titleGap = if (localizedTypography) dp(10) else dp(14)
-        val detailGap = if (localizedTypography) dp(1) else dp(3)
+        // Third design, top to bottom: the state in words, the switch, the map,
+        // the numbers, then the machinery.
+        //
+        // The words moved above the control because there is no longer a dial to
+        // read them off: with a slab, the headline IS the state display, and a
+        // headline belongs at the top of the screen. The map follows the switch
+        // rather than preceding it — "where does my traffic come out" is an answer
+        // to the switch being on, not a thing to look at before pressing it.
         addView(connectionTitle, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = titleGap })
+        ).apply { topMargin = dp(4) })
         addView(connectionDetail, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = detailGap })
+        ).apply { topMargin = dp(2) })
+
+        // 84dp, full width, no negative margins and no halo: the control that
+        // replaced the dial has hard edges and lives inside the page padding.
+        addView(connectSlab, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(84),
+        ).apply { topMargin = dp(16) })
+
+        addView(createMapCard(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(126),
+        ).apply { topMargin = dp(14) })
 
         val chipLine = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL

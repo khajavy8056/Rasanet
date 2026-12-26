@@ -51,6 +51,7 @@ class BottomNavBar(
     private var palette = initialPalette
     private val cells = ArrayList<Cell>(items.size)
     private val hairline = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val body = Paint(Paint.ANTI_ALIAS_FLAG)
     private var selectedIndex = 0
 
     private val density = resources.displayMetrics.density
@@ -61,7 +62,14 @@ class BottomNavBar(
         set(value) {
             if (field == value) return
             field = value
-            setPadding(0, 0, 0, value)
+            // A floating island sits above the navigation bar, it does not
+            // contain it: the inset is the gap under the island, so it becomes a
+            // bottom margin instead of padding. Padding would have stretched the
+            // rounded background down behind the system bar.
+            (layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+                params.bottomMargin = value + dp(10f)
+                layoutParams = params
+            }
             requestLayout()
         }
 
@@ -168,11 +176,24 @@ class BottomNavBar(
         }
     }
 
+    /**
+     * A floating island, not a full-width strip.
+     *
+     * The bar used to be a slab welded to the bottom edge with a hairline across
+     * its top. That is the single most conventional piece of Android furniture
+     * there is, and it was the first thing that made a redesigned screen still
+     * look like the old one. It is now an island with 20dp corners that the page
+     * scrolls underneath — the owner passes the side and bottom margins.
+     */
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(withAlpha(palette.surface, if (isLight) 250 else 244))
-        hairline.color = withAlpha(palette.ink, if (isLight) 26 else 20)
-        val y = hairline.strokeWidth / 2f
-        canvas.drawLine(0f, y, width.toFloat(), y, hairline)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val radius = dp(20f).toFloat()
+        body.color = withAlpha(palette.surface, if (isLight) 252 else 250)
+        canvas.drawRoundRect(0f, 0f, w, h, radius, radius, body)
+        val inset = dp(1f).toFloat().coerceAtLeast(1f) / 2f
+        hairline.color = withAlpha(palette.ink, if (isLight) 30 else 24)
+        canvas.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, hairline)
     }
 
     private val isLight: Boolean get() = luminance(palette.canvas) > 0.5

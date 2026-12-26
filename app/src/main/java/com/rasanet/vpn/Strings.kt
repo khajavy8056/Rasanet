@@ -219,6 +219,12 @@ object Strings {
             "Android 为省电会挂起后台应用，被挂起的隧道看起来和断开的隧道一模一样。允许本应用忽略电池优化是官方解决办法，也是息屏后连接不断的原因。",
         ),
         "Allow" to Triple("Allow", "اجازه بده", "允许"),
+        "Tap to connect" to Triple("Tap to connect", "برای اتصال بزن", "点按连接"),
+        "Auto Scan picks the fastest transport" to Triple(
+            "Auto Scan picks the fastest transport",
+            "اسکن خودکار سریع‌ترین مسیر را انتخاب می‌کند",
+            "自动扫描会选择最快的传输方式",
+        ),
         "Check for updates" to Triple("Check for updates", "بررسی به‌روزرسانی", "检查更新"),
         "Check the server and try again" to Triple("Check the server and try again", "سرور را بررسی کنید و دوباره امتحان کنید", "请检查服务器后重试"),
         "Checking for updates" to Triple("Checking for updates", "در حال بررسی بروزرسانی", "正在检查更新"),
