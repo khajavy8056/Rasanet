@@ -1,0 +1,11 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Flat graphite plate, exactly the artwork's own border tone, so the
+         foreground's outer edge is invisible whatever mask the launcher applies. -->
+    <background android:drawable="@drawable/rasanet_icon_bg" />
+    <!-- The route/node mark alone, transparent, sized to fit the inscribed circle
+         of the 66/108dp guaranteed window. The mark runs corner to corner, so
+         fitting the circle (not the square) is what keeps a round launcher from
+         shaving the start node. See DESIGN.md for the geometry. -->
+    <foreground android:drawable="@drawable/rasanet_icon_fg" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>

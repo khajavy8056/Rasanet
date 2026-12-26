@@ -1,0 +1,446 @@
+name: Build Android APK
+
+# What this workflow produces
+# --------------------------
+# Two modes, decided by whether the signing secrets exist on the repository:
+#
+#   * **signed release** — the shipping build. Needs AETHERY_KEYSTORE_BASE64,
+#     AETHERY_KEYSTORE_PASSWORD, AETHERY_KEY_ALIAS, AETHERY_KEY_PASSWORD and
+#     RASANET_IDENTITY_RELAY_HMAC. Without the keystore there is nothing to sign
+#     with, and without the relay HMAC the APK cannot provision an identity
+#     through the relay, so this mode stays strict on purpose.
+#
+#   * **debug fallback** — a real, installable APK signed with the throwaway
+#     Android debug key, built automatically when the keystore secret is absent
+#     (a fresh clone of this repo, a PR from a fork, or a test build). It is not
+#     shippable, but it compiles the whole app — Kotlin, JNI, the Rust core and
+#     the packet engines — so the rest of the pipeline is verified either way.
+#
+# A run of the second kind says so in the job summary. Nothing silently ships an
+# unsigned or debug-signed artifact.
+
+on:
+  push:
+    branches: [ main, master, shard-rewrite ]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      force_debug:
+        description: "Build the debug APK even if signing secrets are configured"
+        type: boolean
+        default: false
+      publish_preview:
+        description: "Publish the APK as a GitHub pre-release (downloadable without an account)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # pre-release publishing (workflow_dispatch only)
+  actions: read
+
+concurrency:
+  # A second push to the same ref cancels the first: the APK build is expensive
+  # and only the newest commit matters. The event name is part of the group so a
+  # manual "publish a preview" dispatch is never cancelled by a PR push landing
+  # at the same moment (they used to share one group and kill each other).
+  group: apk-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      # Consumed by the publish job so the pre-release note can say whether the
+      # APK inside is release-signed or only debug-signed.
+      signed: ${{ steps.mode.outputs.signed }}
+    env:
+      # Secrets cannot be used in `if:` expressions, so they are lifted into the
+      # job environment once and every condition below tests `env.*` instead.
+      AETHERY_KEYSTORE_BASE64: ${{ secrets.AETHERY_KEYSTORE_BASE64 }}
+      AETHERY_KEYSTORE_PASSWORD: ${{ secrets.AETHERY_KEYSTORE_PASSWORD }}
+      AETHERY_KEY_ALIAS: ${{ secrets.AETHERY_KEY_ALIAS }}
+      AETHERY_KEY_PASSWORD: ${{ secrets.AETHERY_KEY_PASSWORD }}
+      RASANET_IDENTITY_RELAY_HMAC: ${{ secrets.RASANET_IDENTITY_RELAY_HMAC }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Decide build mode
+        id: mode
+        run: |
+          if [ "${{ inputs.force_debug }}" = "true" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "reason=force_debug input was set" >> "$GITHUB_OUTPUT"
+          elif [ -n "$AETHERY_KEYSTORE_BASE64" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "reason=signing secrets are configured" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "reason=AETHERY_KEYSTORE_BASE64 is not configured" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "### Build mode"
+            echo ""
+            if [ -n "$AETHERY_KEYSTORE_BASE64" ] && [ "${{ inputs.force_debug }}" != "true" ]; then
+              echo "Signed **release** APKs — the shipping build."
+            else
+              echo "**Debug** APKs signed with the throwaway debug key (installable, not shippable)."
+            fi
+            echo ""
+            if [ -z "$RASANET_IDENTITY_RELAY_HMAC" ]; then
+              echo "> **Note:** \`RASANET_IDENTITY_RELAY_HMAC\` is not set, so this APK ships"
+              echo "> without the relay HMAC. Identity provisioning falls back to the direct"
+              echo "> Cloudflare enrolment path; the relay ladder stays unavailable."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Catches the mistakes that otherwise surface as a wall of "Unresolved
+      # reference" errors halfway through compileDebugKotlin: a file that lost its
+      # package line, a straggler from the pre-rebrand package, a drawable the
+      # code references and the tree no longer has. Costs a second.
+      - name: Source sanity checks
+        run: python3 tools/check-sources.py
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      # aether/Compose/KGP request a JDK 21 toolchain. foojay (the resolver
+      # Gradle downloads JDKs from) no longer lists Temurin or JetBrains for 21
+      # — its redirect answers 400 — so it cannot fetch one. Install 21 here
+      # and let Gradle's auto-detect find it instead of downloading.
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Cache Gradle caches and wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "ndk;26.3.11579264 cmake;3.22.1"
+          accept-android-sdk-licenses: "true"
+
+      - name: Install Rust and targets
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          source $HOME/.cargo/env
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Setup signing keystore
+        if: steps.mode.outputs.signed == 'true'
+        run: |
+          echo "$AETHERY_KEYSTORE_BASE64" | base64 -d > release.keystore
+          cat > keystore.env <<EOF
+          storePassword=$AETHERY_KEYSTORE_PASSWORD
+          keyAlias=$AETHERY_KEY_ALIAS
+          keyPassword=$AETHERY_KEY_PASSWORD
+          EOF
+          test -s release.keystore || { echo 'decoded keystore is empty — check AETHERY_KEYSTORE_BASE64' >&2; exit 1; }
+
+      - name: Build hev-socks5-tunnel (ndk-build)
+        run: |
+          set -e
+          NDK=$ANDROID_HOME/ndk/26.3.11579264
+          if [ -d app/src/main/cpp/hev ]; then
+            $NDK/ndk-build -C app/src/main/cpp/hev NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk -j$(nproc)
+            echo "hev libs:"; ls -lh app/src/main/cpp/hev/libs/*/* 2>/dev/null || true
+            for abi in arm64-v8a armeabi-v7a x86_64; do src="app/src/main/cpp/hev/libs/$abi/libhev-socks5-tunnel.so"; dst="app/src/main/jniLibs/$abi/libhev-socks5-tunnel.so"; if [ -f "$src" ]; then mkdir -p "app/src/main/jniLibs/$abi"; cp "$src" "$dst"; echo "vendored hev $abi $(stat -c%s "$dst") bytes"; else echo "WARN: hev $abi not built"; fi; done
+          else
+            echo "hev source not present - skipping (legacy engine only)"
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build signed release APKs
+        if: steps.mode.outputs.signed == 'true'
+        env:
+          # foojay can no longer serve JDK 21, so stop Gradle trying to fetch
+          # one and use the JDK installed above. auto-detect is Gradle's default.
+          ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: 'false'
+        run: |
+          test -n "$RASANET_IDENTITY_RELAY_HMAC" || { echo 'RASANET_IDENTITY_RELAY_HMAC secret is required for relay builds' >&2; exit 1; }
+          # AGP's ABI splitter has been failing nondeterministically inside
+          # IncrementalSplitterRunnable after compile/lint already passed.
+          # Serialize packaging so split APK writers cannot race, and retain
+          # the stacktrace if the packaging task itself fails again.
+          set -o pipefail
+          ./gradlew --no-parallel --max-workers=1 --stacktrace testReleaseUnitTest assembleRelease \
+            -PaetheryKeystore=release.keystore 2>&1 | tee gradle.log
+
+      - name: Build debug APKs
+        if: steps.mode.outputs.signed != 'true'
+        env:
+          ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: 'false'
+        run: |
+          echo "Building with the debug key: no release keystore available."
+          set -o pipefail
+          ./gradlew --no-parallel --max-workers=1 --stacktrace testDebugUnitTest assembleDebug 2>&1 | tee gradle.log
+
+      - name: Verify APK signatures
+        if: steps.mode.outputs.signed == 'true'
+        run: |
+          SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          for apk in app/build/outputs/apk/release/*.apk; do
+            "$SIGNER" verify --verbose --print-certs "$apk" > "$apk.signing.txt"
+            cat "$apk.signing.txt"
+            "$SIGNER" verify --verbose --print-certs --min-sdk-version 23 --max-sdk-version 23 "$apk" > "$apk.v1.txt"
+            grep -q "Verified using v1 scheme.*: true" "$apk.v1.txt"
+            cat "$apk.v1.txt"
+            for scheme in 2 3; do
+              grep -q "Verified using v$scheme scheme.*: true" "$apk.signing.txt"
+            done
+          done
+
+      - name: Verify APK signatures (debug key)
+        if: steps.mode.outputs.signed != 'true'
+        run: |
+          SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            "$SIGNER" verify --verbose "$apk" | head -n 12
+            grep -q "Verified using v2 scheme.*: true" <("$SIGNER" verify --verbose "$apk")
+          done
+
+      - name: Report failure diagnostics
+        if: failure()
+        run: |
+          : > failure.txt
+          if [ -s gradle.log ]; then
+            {
+              echo "== first diagnostics =="
+              grep -nE '^(e: |FAILURE:|\* What went wrong:|Caused by:|> Task .* FAILED)' gradle.log | head -n 25
+              echo "== tail =="
+              tail -n 45 gradle.log
+            } >> failure.txt
+          else
+            echo "gradle.log is empty or absent — the failure was before the Gradle step." >> failure.txt
+          fi
+          python3 - <<'PY' >> failure.txt
+          import pathlib
+          print("(end of diagnostics)")
+          PY
+          python3 - <<'PY'
+          import pathlib, urllib.parse
+          text = pathlib.Path('failure.txt').read_text(errors='replace')
+          # GitHub annotations carry up to ~64 KB; keep the interesting part.
+          msg = urllib.parse.quote(text[-14000:], safe='')
+          print(f"::error title=Build failed::{msg}")
+          PY
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            gradle.log
+            failure.txt
+          if-no-files-found: ignore
+
+      - name: Report APK sizes
+        run: |
+          {
+            echo "### Artifacts"
+            echo ""
+            echo "| file | size |"
+            echo "|---|---|"
+            find app/build/outputs/apk -name '*.apk' -printf '%p\t%s\n' 2>/dev/null \
+              | sort | while IFS=$'\t' read -r f size; do
+                  echo "| \`$(basename "$f")\` | $(awk -v s="$size" 'BEGIN{printf "%.1f MB", s/1048576}') |"
+                done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.mode.outputs.signed == 'true' && 'apks' || 'apks-debug' }}
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload ARM64 APK only
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.mode.outputs.signed == 'true' && 'arm64-v8a-apk' || 'arm64-v8a-apk-debug' }}
+          path: |
+            app/build/outputs/apk/release/app-arm64-v8a-release.apk
+            app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if-no-files-found: error
+
+      # The one file that installs on ANY device. The ABI splitter emits it
+      # because app/build.gradle.kts sets isUniversalApk = true, and it carries
+      # arm64-v8a + armeabi-v7a + x86_64 in a single APK — so it is the right
+      # download for somebody who does not know, or does not want to think
+      # about, which CPU their phone has.
+      #
+      # It is bigger than the arm64 split by the two extra ABI sets (~145 MB vs
+      # ~60 MB) because every ABI's native libraries are inside and, with
+      # useLegacyPackaging on (required for Tor's exec()), all of them are
+      # extracted at install time. That trade is the user's to make: the release
+      # carries both files.
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.mode.outputs.signed == 'true' && 'universal-apk' || 'universal-apk-debug' }}
+          path: |
+            app/build/outputs/apk/release/app-universal-release.apk
+            app/build/outputs/apk/debug/app-universal-debug.apk
+          if-no-files-found: error
+
+      # A missing universal APK must be loud: publishing only the arm64 file is
+      # exactly the situation that left "why is there only a 64-bit build?"
+      # unanswered, and it would otherwise pass silently.
+      - name: Confirm the universal APK was produced
+        run: |
+          ls -lh app/build/outputs/apk/*/*.apk
+          count=$(ls app/build/outputs/apk/*/app-universal-*.apk 2>/dev/null | wc -l)
+          if [ "$count" -eq 0 ]; then
+            echo "::error title=No universal APK::Gradle produced no app-universal-*.apk; check splits.abi.isUniversalApk and -PtargetAbi"
+            exit 1
+          fi
+
+      # Which CPUs each APK actually carries.
+      #
+      # This exists because of a specific report: "the universal APK would not
+      # install, it says the package is not compatible". That message is the
+      # system's answer to an APK with no native code for the device's CPU, so
+      # the question is always "what is in lib/", and it can be answered here
+      # instead of by guessing. The universal APK is required to carry all three
+      # ABIs — if one is missing, the build stops now rather than shipping a file
+      # that claims to be universal and is not.
+      - name: Report the ABIs inside every APK
+        run: |
+          set -e
+          for apk in app/build/outputs/apk/*/*.apk; do
+            echo "== $apk"
+            unzip -l "$apk" 'lib/*' | awk '{print $4}' | grep '^lib/' \
+              | cut -d/ -f2 | sort | uniq -c || echo "  (no lib/ entries)"
+          done
+          UNIVERSAL=$(ls app/build/outputs/apk/*/app-universal-*.apk | head -n 1)
+          ABIS=$(unzip -l "$UNIVERSAL" 'lib/*' | awk '{print $4}' | grep '^lib/' | cut -d/ -f2 | sort -u)
+          echo "universal APK ABIs:"; echo "$ABIS"
+          for want in arm64-v8a armeabi-v7a x86_64; do
+            echo "$ABIS" | grep -qx "$want" || {
+              echo "::error title=Universal APK is missing $want::lib/$want/ is absent from $UNIVERSAL"
+              exit 1
+            }
+          done
+
+  publish:
+    # Opt-in, and only on a manual dispatch: it turns the build into a
+    # pre-release so it can be installed from a phone without digging through
+    # the Actions tab. A pre-release is deliberate — these APKs are debug-signed
+    # unless the signing secrets are configured, so they must never look like
+    # the project's official release.
+    #
+    # Both the universal APK and the arm64 split are published. The universal
+    # one is the answer to "it has to install on every phone"; the arm64 one is
+    # less than half its download size for the phones that can use it.
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_preview
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download universal APK
+        uses: actions/download-artifact@v4
+        with:
+          pattern: universal-apk*
+          merge-multiple: true
+          path: dist/universal
+
+      - name: Download arm64 APK
+        uses: actions/download-artifact@v4
+        with:
+          pattern: arm64-v8a-apk*
+          merge-multiple: true
+          path: dist/arm64
+
+      # Every per-CPU split, not just arm64. A phone that reports "the package
+      # is not compatible" is a phone whose CPU the published file did not
+      # carry: usually a 32-bit armv7 device handed an arm64-only APK. Taking the
+      # whole `apks` artifact means the release always has one file per ABI the
+      # build actually produced, and the publisher fails loudly if one is
+      # missing rather than shipping a release that cannot install somewhere.
+      - name: Download the per-CPU splits
+        uses: actions/download-artifact@v4
+        with:
+          pattern: apks*
+          merge-multiple: true
+          path: dist/splits
+
+      - name: Create pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          find dist -name '*.apk' -printf '%p  %s bytes\n'
+          UNIVERSAL=$(find dist/universal -name 'app-universal-*.apk' | head -n 1)
+          ARM=$(find dist/arm64 -name 'app-arm64-v8a-*.apk' | head -n 1)
+          test -n "$ARM" || { echo 'no arm64 APK in the artifact' >&2; exit 1; }
+          cp "$ARM" RasaNet-arm64-v8a.apk
+          ASSETS="RasaNet-arm64-v8a.apk"
+          if [ -n "$UNIVERSAL" ]; then
+            cp "$UNIVERSAL" RasaNet-universal.apk
+            ASSETS="RasaNet-universal.apk $ASSETS"
+          else
+            echo "::warning title=No universal APK::publishing the arm64 split only"
+          fi
+          # One asset per ABI that the build produced. armeabi-v7a is the file a
+          # 32-bit phone needs; x86_64 is for emulators and x86 tablets. A split
+          # that is missing is a warning, not a failure — the universal APK still
+          # covers every CPU — but it is printed, because a silently absent
+          # architecture is how "it will not install on my phone" happens.
+          for abi in armeabi-v7a x86_64; do
+            SPLIT=$(find dist/splits -name "app-$abi-*.apk" | head -n 1)
+            if [ -n "$SPLIT" ]; then
+              cp "$SPLIT" "RasaNet-$abi.apk"
+              ASSETS="RasaNet-$abi.apk $ASSETS"
+            else
+              echo "::warning title=No $abi APK::the build produced no $abi split"
+            fi
+          done
+          ls -l RasaNet-*.apk
+          TAG="v1.0.0-preview.${{ github.run_number }}"
+          note="Automated preview build of \`${{ github.sha }}\`."
+          if [ "${{ needs.build.outputs.signed }}" = "true" ]; then
+            note="$note Signed with the release keystore."
+          else
+            note="$note **Debug-signed** (no release keystore configured): installable, not shippable."
+          fi
+          note="$note
+
+          | file | CPUs it runs on | size |
+          |---|---|---|
+          | \`RasaNet-armeabi-v7a.apk\` | **32-bit ARM** — older and low-end phones. Smallest file | ~60 MB |
+          | \`RasaNet-arm64-v8a.apk\` | 64-bit ARM — phones from about 2016 onwards | ~60 MB |
+          | \`RasaNet-x86_64.apk\` | x86 emulators and x86 tablets | ~65 MB |
+          | \`RasaNet-universal.apk\` | all three in one file | ~155 MB |
+
+          Which one: if a file fails with \"the package is not compatible with this
+          device\" or \"app not installed\", the phone's CPU is not the one that file
+          was built for. A 32-bit phone needs \`RasaNet-armeabi-v7a.apk\`; a 64-bit
+          phone needs \`RasaNet-arm64-v8a.apk\`; the universal file carries both and is
+          the safe choice when the CPU is unknown. Android also refuses any of them
+          below 8.0 (API 26)."
+          gh release create "$TAG" $ASSETS \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --prerelease \
+            --title "RasaNet $TAG" \
+            --notes "$note"

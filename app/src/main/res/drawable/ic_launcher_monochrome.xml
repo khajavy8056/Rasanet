@@ -1,0 +1,36 @@
+<!-- Monochrome layer for Android 13+ themed icons.
+     The launcher paints this with the user's wallpaper colours and applies the
+     same mask as the other layers, so the glyph must sit inside the guaranteed
+     safe zone: the centre 66dp of a 108dp canvas.
+
+     The route/node mark is authored in a 24x24 viewport (shared with the
+     status-bar icon), so it is scaled by 66/24 = 2.75 and offset by
+     (108-66)/2 = 21. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="21"
+        android:translateY="21"
+        android:scaleX="2.75"
+        android:scaleY="2.75">
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="1.9"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M6.9,17.8 C9.7,16.8 10.9,15.1 12.1,13.7 C13.7,12.1 15.4,10.7 17.4,7.3" />
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="1.7"
+            android:pathData="M3.10,18.90 a1.95,1.95 0 1,0 3.90,0 a1.95,1.95 0 1,0 -3.90,0 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M10.65,13.40 a1.55,1.55 0 1,0 3.10,0 a1.55,1.55 0 1,0 -3.10,0 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M15.80,5.80 a2.45,2.45 0 1,0 4.90,0 a2.45,2.45 0 1,0 -4.90,0 Z" />
+    </group>
+</vector>
