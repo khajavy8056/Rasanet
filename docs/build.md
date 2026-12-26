@@ -119,10 +119,10 @@ export RASANET_IDENTITY_RELAY_HMAC='<relay hmac key>'
 
 | فایل در Release | پردازنده‌ها | حجم تقریبی |
 |---|---|---|
-| `RasaNet-armeabi-v7a.apk` | **فقط ۳۲-بیتی ARM** (armv7) — سبک‌ترین فایل | ~۴۵ مگابایت |
+| `RasaNet-armeabi-v7a.apk` | **فقط ۳۲-بیتی ARM** (armv7) — سبک‌ترین فایل | ~۶۰ مگابایت |
 | `RasaNet-arm64-v8a.apk` | فقط ۶۴-بیتی ARM — گوشی‌های ۲۰۱۶ به بعد | ~۶۰ مگابایت |
 | `RasaNet-x86_64.apk` | فقط x86_64 — امولاتور و تبلت x86 | ~۶۵ مگابایت |
-| `RasaNet-universal.apk` | هر سه با هم | ~۱۴۵ مگابایت |
+| `RasaNet-universal.apk` | هر سه با هم | ~۱۵۵ مگابایت |
 
 ### کدام فایل را نصب کنم؟
 

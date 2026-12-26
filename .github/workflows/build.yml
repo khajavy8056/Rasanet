@@ -427,10 +427,10 @@ jobs:
 
           | file | CPUs it runs on | size |
           |---|---|---|
-          | \`RasaNet-armeabi-v7a.apk\` | **32-bit ARM** — older and low-end phones. Smallest file | ~45 MB |
+          | \`RasaNet-armeabi-v7a.apk\` | **32-bit ARM** — older and low-end phones. Smallest file | ~60 MB |
           | \`RasaNet-arm64-v8a.apk\` | 64-bit ARM — phones from about 2016 onwards | ~60 MB |
           | \`RasaNet-x86_64.apk\` | x86 emulators and x86 tablets | ~65 MB |
-          | \`RasaNet-universal.apk\` | all three in one file | ~145 MB |
+          | \`RasaNet-universal.apk\` | all three in one file | ~155 MB |
 
           Which one: if a file fails with \"the package is not compatible with this
           device\" or \"app not installed\", the phone's CPU is not the one that file
