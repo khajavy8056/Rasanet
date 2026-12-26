@@ -271,6 +271,7 @@ object CoreConfig {
      */
     fun lanternPool(context: Context): String =
         context.profiled().getString(LANTERN_POOL_PREF, LANTERN_POOL_DEFAULT)
+            ?: LANTERN_POOL_DEFAULT
 
     fun json(context: Context, protocol: String? = null): String =
         json(context, protocol, listenOverride = null, socksProxyForCore = "")
