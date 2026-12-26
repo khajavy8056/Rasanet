@@ -184,6 +184,9 @@ class MainActivity : Activity() {
      * exists instead of a second ladder implementation.
      */
     private var ladderRungs: List<Protocol> = emptyList()
+
+    /** True once the exit-inside-Iran verdict has been reported for this search. */
+    private var exitPolicyWarned = false
     /**
      * The transport selected before the scan started, restored if the whole ladder
      * fails.
@@ -2551,12 +2554,17 @@ class MainActivity : Activity() {
             return
         }
         ConnectionLog.record("${mode.enLabel}: exit is inside Iran — refusing it")
+        // One report per search. The public-IP card refreshes on its own clock,
+        // and a banner that reappears every refresh turns a real warning into
+        // something the user learns to dismiss without reading.
+        if (exitPolicyWarned) return
         // Only worth climbing when there is a rung left; otherwise the honest
         // outcome is a visible failure, not a loop.
         if (autoScanIndex >= 0 && autoScanIndex + 1 < ladderRungs.size) {
             toastShort(Strings.t("Exit was inside Iran — trying the next method"))
             advanceAutoScan()
         } else {
+            exitPolicyWarned = true
             showFailure(Strings.t("The exit is inside Iran in this mode — try another mode"))
         }
     }
@@ -9420,6 +9428,9 @@ class MainActivity : Activity() {
      * rail before their first connect gets their pick tried first.
      */
     private fun beginAutoScan() {
+        // A new search gets a fresh warning: the previous one was about a session
+        // that is over.
+        exitPolicyWarned = false
         val rungs = modeRungs()
         if (rungs.isEmpty()) return
         ladderRungs = rungs
@@ -10410,7 +10421,7 @@ class MainActivity : Activity() {
      * than the whole thing — a user who opens CONNECTION to change MTU would find
      * the other ten rows missing and no way to tell why.
      */
-    private val advancedSections = setOf(
+    private fun advancedSectionTitles(): Set<String> = setOf(
         // CONNECTION is deliberately NOT here. Two things a normal user needs live
         // inside it: the MTU screen (which explains itself and whose "automatic"
         // mode is the default) and the Foxy sign-in, without which that transport
@@ -10423,7 +10434,7 @@ class MainActivity : Activity() {
         "PSIPHON",
         "TOR",
         "SHARD",
-    )
+    ).map { Strings.t(it) }.toSet()
 
     /**
      * Hide the advanced sections unless the switch is on.
@@ -10436,9 +10447,14 @@ class MainActivity : Activity() {
      */
     private fun applyAdvancedFilter(content: LinearLayout) {
         if (advancedSettingsEnabled()) return
+        // Compared by CAPTION, because that is what the section view carries: the
+        // stable English key only ever reaches a preferences name. Building the set
+        // through Strings.t here is what keeps the filter working after a language
+        // switch — the captions are translated, the keys above are not.
+        val hidden = advancedSectionTitles()
         for (index in 0 until content.childCount) {
             val child = content.getChildAt(index)
-            if (child is ExpandableSection && child.title in advancedSections) {
+            if (child is ExpandableSection && child.title in hidden) {
                 child.visibility = View.GONE
             }
         }
