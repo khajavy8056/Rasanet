@@ -45,6 +45,7 @@ import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.EditText
 import android.widget.CheckBox
+import android.content.res.ColorStateList
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -1811,6 +1812,15 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(12) })
 
+        // The mode rail: one chip per connection mode. This is the control the
+        // third design is built around — the transport grid that used to sit
+        // below it asked the user to pick a protocol, which is a question only
+        // an engineer can answer. A mode is the same decision phrased as a goal.
+        addView(createModeRail(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(38),
+        ).apply { topMargin = dp(12) })
+
         // The three metric tiles used to sit here. The live strip above carries
         // the same counters in less height and with the two rates separated; the
         // tile objects are still built (see renderHomeMetrics) but no longer laid
@@ -1821,10 +1831,15 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(12) })
 
-        addView(transportRail, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            transportRailHeight,
-        ).apply { topMargin = dp(12) })
+        // The transport grid used to sit here: seven cells, one per protocol, and
+        // picking one was the first thing the app asked. With modes, the protocol
+        // is a consequence—WireGuard in Speed, MASQUE in Gaming, the whole ladder
+        // in Extreme—so the grid moved off the first screen. The view is still
+        // built and still receives every selection and enable/disable call (see
+        // updateProtocolSelection); it is simply not laid out, which is the same
+        // pattern the dial uses after the last redesign. The manual choice still
+        // exists in Settings ▸ Connection mode, which is where a user who wants to
+        // overrule a mode's default should be looking.
 
         // Below the rail, not on it: the rail picks the transport, this wraps the
         // Psiphon one in WARP. Same dp(56) as the action bar so every full-width
@@ -1869,6 +1884,104 @@ class MainActivity : Activity() {
     // ======================================================================
     // The second redesign: map, live strip, four tabs
     // ======================================================================
+
+    /**
+     * The horizontal rail of connection modes.
+     *
+     * Scrollable rather than wrapped: seven chips at this height fit on a wide
+     * phone and not on a narrow one, and a wrapped grid would move the map and
+     * the numbers up and down by a row whenever the language changed. The rail
+     * always occupies exactly one row of 38dp.
+     */
+    private fun createModeRail(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val activeIndex = Profiles.active(this)
+        Modes.ALL.forEach { mode ->
+            row.addView(modeChip(mode, mode.index == activeIndex), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(38),
+            ).apply { marginEnd = dp(8) })
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            clipToPadding = false
+            addView(row, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
+    }
+
+    /** One chip: icon, label, and a fill that marks the mode in force. */
+    private fun modeChip(mode: Modes.Mode, active: Boolean): View {
+        val chip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(14), 0)
+            background = if (active) {
+                roundedBackground(primary, 19, Sculpt.lighten(primary, 0.22f))
+            } else {
+                roundedBackground(SURFACE_VARIANT, 19, palette.divider)
+            }
+            isClickable = true
+            isFocusable = true
+            contentDescription = mode.label
+            setOnClickListener { selectMode(mode) }
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(modeIcon(mode))
+            imageTintList = ColorStateList.valueOf(if (active) primaryContainer else MUTED)
+            scaleType = ScaleType.FIT_CENTER
+        }
+        chip.addView(icon, LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(7) })
+        chip.addView(label(
+            mode.label,
+            12.5f,
+            if (active) primaryContainer else INK,
+            TypefaceStyle.MEDIUM,
+        ).apply { includeFontPadding = false })
+        return chip
+    }
+
+    private fun modeIcon(mode: Modes.Mode): Int = when (mode.enLabel) {
+        "General" -> R.drawable.ic_mode_general
+        "Speed" -> R.drawable.ic_mode_speed
+        "Gaming" -> R.drawable.ic_mode_gaming
+        "Extreme" -> R.drawable.ic_mode_extreme
+        "Tor" -> R.drawable.ic_mode_tor
+        "AI agents" -> R.drawable.ic_mode_agent
+        else -> R.drawable.ic_mode_custom
+    }
+
+    /**
+     * Switch to [mode].
+     *
+     * A mode is a profile, so this is [Profiles.switch] — a pointer flip — plus
+     * one seeding step for a mode that has never been used. Refused while a
+     * tunnel is up for the same reason a profile switch is: the running session
+     * was built from the old mode's settings, and a hot swap would leave the
+     * screen and the tunnel disagreeing about what is in force.
+     */
+    private fun selectMode(mode: Modes.Mode) {
+        if (mode.index == Profiles.active(this)) return
+        if (TunnelStatus.isActive() || visualState == PrismDialView.State.CONNECTING) {
+            toastShort(Strings.t("Disconnect first — switching mode changes what the tunnel uses"))
+            return
+        }
+        Profiles.switch(this, mode.index)
+        val seeded = Modes.seedIfEmpty(this, mode.index)
+        ConnectionLog.record(
+            "Mode: ${mode.enLabel}" + if (seeded) " (recommended settings applied)" else ""
+        )
+        toastShort(
+            if (seeded) Strings.tf("%s — recommended settings applied", mode.label) else mode.label
+        )
+        recreate()
+    }
 
     /**
      * The map card at the top of the home screen.
@@ -5532,10 +5645,14 @@ class MainActivity : Activity() {
         showChoiceSheet(
             title = Strings.t("Profile"),
             subtitle = Strings.t("Each profile keeps its own settings. Disconnect first — the running tunnel uses the current profile's configuration."),
+            // The profiles ARE the connection modes now, so the sheet lists the
+            // localised mode names and each one explains itself in the subtitle
+            // line — the same words the home rail uses, so the two surfaces can
+            // never disagree about what a mode is for.
             options = Profiles.NAMES.toList(),
             selected = Profiles.NAMES[Profiles.active(this)],
-            label = { it },
-            description = { "" },
+            label = { Strings.t(it) },
+            description = { name -> Modes.at(Profiles.NAMES.indexOf(name)).let { m -> if (m.preset.isEmpty()) "" else m.tagline } },
         ) { chosen ->
             val index = Profiles.NAMES.indexOf(chosen)
             if (index < 0 || index == Profiles.active(this)) return@showChoiceSheet
@@ -5544,7 +5661,12 @@ class MainActivity : Activity() {
                 return@showChoiceSheet
             }
             val moved = Profiles.switch(this, index)
-            ConnectionLog.record("Switched to $chosen ($moved settings keys)")
+            val seeded = Modes.seedIfEmpty(this, index)
+            ConnectionLog.record(
+                "Switched to ${Modes.at(index).enLabel} ($moved settings keys)" +
+                    if (seeded) ", recommended preset applied" else ""
+            )
+            if (seeded) toastShort(Strings.tf("%s — recommended settings applied", Modes.at(index).label))
             // Repaint the settings screen, not the whole app. recreate() destroys
             // and rebuilds the activity from scratch, which restarts the app from
             // the user's point of view — the launcher animation, the splash, the

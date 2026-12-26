@@ -94,6 +94,40 @@ for ref in sorted(refs):
     if ref not in have:
         problems.append(f"missing resource: {ref}")
 
+# --- 4. connection modes -----------------------------------------------------
+# A mode is a profile, and its preset is a map of preference keys written as
+# string literals. Two mistakes there cost a full build or, worse, ship silently:
+# a mode whose name drifts out of order with Profiles.NAMES (so the chip switches
+# to the wrong profile) and a preset key that no other file ever reads (so the
+# setting looks applied and is not).
+MODES = ROOT / "app/src/main/java/com/rasanet/vpn/Modes.kt"
+PROFILES = ROOT / "app/src/main/java/com/rasanet/vpn/Profiles.kt"
+if MODES.is_file() and PROFILES.is_file():
+    modes_text = MODES.read_text(encoding="utf-8", errors="replace")
+    profiles_text = PROFILES.read_text(encoding="utf-8", errors="replace")
+
+    mode_labels = re.findall(r'enLabel = "([^"]+)"', modes_text)
+    names_block = re.search(r"val NAMES = arrayOf\((.*?)\)", profiles_text, re.S)
+    profile_names = re.findall(r'"([^"]+)"', names_block.group(1)) if names_block else []
+    if mode_labels and profile_names and mode_labels != profile_names:
+        problems.append(
+            "Modes.kt enLabel order does not match Profiles.NAMES: "
+            f"{mode_labels} vs {profile_names}"
+        )
+
+    # Every preset key must be read somewhere else in the tree.
+    preset_keys = set(re.findall(r'P_[A-Z_]+ = "([^"]+)"', modes_text))
+    others = "\n".join(
+        p.read_text(encoding="utf-8", errors="replace")
+        for p in (ROOT / "app/src/main/java").rglob("*.kt")
+        if p.name != "Modes.kt"
+    )
+    for key in sorted(preset_keys):
+        if f'"{key}"' not in others:
+            problems.append(
+                f"Modes.kt: preset key {key!r} is not read by any other file"
+            )
+
 if problems:
     print(f"{len(problems)} problem(s):", file=sys.stderr)
     for problem in problems:

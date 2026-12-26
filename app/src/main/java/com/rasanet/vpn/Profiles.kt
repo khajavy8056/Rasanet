@@ -41,15 +41,24 @@ object Profiles {
     /** The key holding the currently-active profile, 0-based. NOT profiled. */
     const val ACTIVE_PROFILE = "active_profile"
 
-    /** How many profiles exist. Fixed at four; the names are fixed too. */
-    const val COUNT = 4
+    /**
+     * How many profiles exist: one per connection mode (see [Modes]).
+     *
+     * The seven names below must stay in the same order as `Modes.ALL`, because
+     * a mode *is* a profile — the chip on the home screen switches profiles, and
+     * the Settings profile row shows the mode's name. `tools/check-sources.py`
+     * asserts the two lists agree.
+     */
+    const val COUNT = 7
 
     /**
      * The four names, in order. Fixed rather than user-editable: a free-form
      * name is a third thing to back up, to validate, and to explain in a
      * support message, and the user asked for A–D.
      */
-    val NAMES = arrayOf("Profile A", "Profile B", "Profile C", "Profile D")
+    val NAMES = arrayOf(
+        "General", "Speed", "Gaming", "Extreme", "Tor", "AI agents", "Custom",
+    )
 
     /**
      * Keys that must stay global regardless of profile.
@@ -267,10 +276,27 @@ object Profiles {
         editor.remove(ACTIVE_PROFILE).commit()
     }
 
-    /** How many profiled keys profile [index] holds. For the reset confirmation. */
+    /**
+     * How many settings profile [index] actually holds.
+     *
+     * Counted per profile, which the previous version did not do: it counted
+     * every profiled key in the file and ignored [index], so after a switch to a
+     * brand-new profile the answer was "however many keys the other profiles
+     * have" — non-zero — and anything that asked "has this profile ever been
+     * used?" got a wrong yes. That matters because a connection mode seeds its
+     * recommended settings exactly once, on the first time it is chosen; with the
+     * old count a mode would have opened on bare defaults and quietly stayed
+     * there.
+     *
+     * Profile 0 also counts bare keys, because an install from before profiles
+     * existed holds them that way until the first switch migrates them.
+     */
     fun profiledKeyCount(context: Context, index: Int): Int {
         val prefs = context.getSharedPreferences(SETTINGS_FILE, Context.MODE_PRIVATE)
-        return prefs.all.keys.count { key -> isProfiled(key) && stripProfile(key) != null }
+        val prefix = profiledKey(index, "")
+        return prefs.all.keys.count { key ->
+            key.startsWith(prefix) || (index == 0 && isProfiled(key) && stripProfile(key) == null)
+        }
     }
 }
 

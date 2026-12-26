@@ -220,6 +220,58 @@ object Strings {
         ),
         "Allow" to Triple("Allow", "اجازه بده", "允许"),
         "Tap to connect" to Triple("Tap to connect", "برای اتصال بزن", "点按连接"),
+        "General" to Triple("General", "عمومی", "通用"),
+        "Speed" to Triple("Speed", "سرعت", "速度"),
+        "Gaming" to Triple("Gaming", "گیمینگ", "游戏"),
+        "Extreme" to Triple("Extreme", "فیلترینگ شدید", "严苛审查"),
+        "Tor" to Triple("Tor", "تور", "Tor"),
+        "AI agents" to Triple("AI agents", "ایجنت‌ها و هوش مصنوعی", "AI 与智能体"),
+        "Custom" to Triple("Custom", "سفارشی", "自定义"),
+        "Just connect. The app picks what works." to Triple(
+            "Just connect. The app picks what works.",
+            "فقط وصل شو؛ برنامه خودش راهی را که کار می‌کند انتخاب می‌کند.",
+            "只需连接，应用自动选择可用的方式。",
+        ),
+        "Instagram, YouTube, browsing. Most throughput." to Triple(
+            "Instagram, YouTube, browsing. Most throughput.",
+            "اینستاگرام، یوتیوب و وب‌گردی؛ بیشترین سرعت.",
+            "Instagram、YouTube 与浏览，最大吞吐。",
+        ),
+        "Lowest ping and the least jitter. Nothing switches mid-match." to Triple(
+            "Lowest ping and the least jitter. Nothing switches mid-match.",
+            "کمترین پینگ و کمترین نوسان؛ وسط بازی هیچ‌چیز عوض نمی‌شود.",
+            "最低延迟与抖动，游戏中途不切换。",
+        ),
+        "Heavy filtering. Getting through is the only goal." to Triple(
+            "Heavy filtering. Getting through is the only goal.",
+            "فیلترینگ شدید؛ تنها هدف، عبور کردن است.",
+            "严苛审查，唯一目标是连通。",
+        ),
+        "Onion routing. Privacy first, speed second." to Triple(
+            "Onion routing. Privacy first, speed second.",
+            "مسیریابی پیازی؛ اول حریم خصوصی، بعد سرعت.",
+            "洋葱路由，隐私优先。",
+        ),
+        "A foreign, clean exit IP for AI services and agents." to Triple(
+            "A foreign, clean exit IP for AI services and agents.",
+            "آی‌پی خروج خارجی و سالم برای سرویس‌های هوش مصنوعی و ایجنت‌ها.",
+            "为 AI 服务提供境外的干净出口 IP。",
+        ),
+        "Your own settings. Nothing is overwritten." to Triple(
+            "Your own settings. Nothing is overwritten.",
+            "تنظیمات خودت؛ هیچ‌چیز بازنویسی نمی‌شود.",
+            "你自己的设置，不会被覆盖。",
+        ),
+        "Disconnect first — switching mode changes what the tunnel uses" to Triple(
+            "Disconnect first — switching mode changes what the tunnel uses",
+            "اول قطع کن — تغییر حالت، تنظیمات تونل را عوض می‌کند",
+            "请先断开——切换模式会改变隧道设置",
+        ),
+        "%s — recommended settings applied" to Triple(
+            "%s — recommended settings applied",
+            "%s — تنظیمات پیشنهادی همان حالت اعمال شد",
+            "%s — 已应用推荐设置",
+        ),
         "Auto Scan picks the fastest transport" to Triple(
             "Auto Scan picks the fastest transport",
             "اسکن خودکار سریع‌ترین مسیر را انتخاب می‌کند",
