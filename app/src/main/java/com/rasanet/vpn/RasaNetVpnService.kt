@@ -6,8 +6,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.ComponentName
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.service.quicksettings.TileService
 import android.net.IpPrefix
@@ -349,6 +351,99 @@ class RasaNetVpnService : VpnService(), NativeCore.CoreCallback, PsiphonTunnel.H
      * Liveness watchdog for an established tunnel. See [startWatchdog].
      */
     private var watchdogTask: java.util.concurrent.ScheduledFuture<*>? = null
+
+    /**
+     * Partial wake lock, held only while a tunnel is up AND the screen is off.
+     *
+     * This is the fix for "it disconnects when I leave the app". A TUN is pumped
+     * by this process — for the SOCKS front-ends (Tor, SHARD, Psiphon, the chain)
+     * by Java threads dialling the front-end, for the native cores by the JNI
+     * data path. When the screen goes off Android suspends the CPU, nothing is
+     * scheduled to move packets, and the session goes quiet until something
+     * upstream drops it. A partial lock keeps the CPU servicing the TUN without
+     * lighting the screen.
+     *
+     * Scoped to the screen being off on purpose: with the screen on the device is
+     * awake anyway, so holding it there would be pure battery cost. Released on
+     * screen-on, on teardown, and in onDestroy.
+     */
+    private val tunnelWakeLock: PowerManager.WakeLock? by lazy {
+        try {
+            getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RasaNet:tunnel")
+                ?.apply { setReferenceCounted(false) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Screen on/off, so [syncWakeLock] can take and drop the CPU lock at the
+     * moment it matters instead of on the next watchdog tick.
+     */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON -> syncWakeLock()
+            }
+        }
+    }
+
+    private var screenReceiverRegistered = false
+
+    /**
+     * Take or release [tunnelWakeLock] to match "connected and screen off".
+     *
+     * Idempotent and never throws: a wake lock that cannot be acquired (vendor
+     * policy, a lock name the ROM rejects) must not take the session down with
+     * it — the tunnel simply behaves as it did before this existed.
+     */
+    private fun syncWakeLock() {
+        val lock = tunnelWakeLock ?: return
+        val wanted = connected.get() && !isScreenInteractive()
+        try {
+            if (wanted && !lock.isHeld) {
+                lock.acquire()
+                ConnectionLog.record("Background: CPU kept awake with the screen off")
+            } else if (!wanted && lock.isHeld) {
+                lock.release()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * True while Android has the device in Doze.
+     *
+     * Used by [tunnelIsDead] to refuse a verdict it cannot justify: during Doze
+     * the CPU is suspended between maintenance windows, so a failed probe or a
+     * silent byte counter is the expected state of a perfectly healthy tunnel.
+     */
+    private fun deviceIsIdle(): Boolean = try {
+        getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * A recents swipe is not a disconnect.
+     *
+     * The tunnel is a foreground service and normally outlives the task, but
+     * several OEM ROMs (MIUI/HyperOS, Funtouch, some One UI builds) treat "remove
+     * from recents" as a request to stop everything the app owns. The wanted
+     * latch is what tells a later start — the tile, a redelivered intent, the
+     * user reopening the app — that the session was not supposed to end.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (connected.get() && !userInitiatedStop.get()) {
+            BackgroundGuard.setTunnelWanted(this, true)
+            ConnectionLog.record("Task removed from recents — tunnel kept and marked wanted")
+            // Re-asserting the foreground state is what keeps the row (and the
+            // process priority that goes with it) after the task is gone.
+            try { repostNotification() } catch (_: Exception) {}
+        }
+        super.onTaskRemoved(rootIntent)
+    }
 
     /**
      * True only when the *user* asked to disconnect (dial tap, notification
@@ -2374,6 +2469,25 @@ class RasaNetVpnService : VpnService(), NativeCore.CoreCallback, PsiphonTunnel.H
         }, "psiphon-stop").start()
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        // Registering here rather than in onStartCommand: the screen can go off
+        // between two starts, and a receiver added twice leaks.
+        if (!screenReceiverRegistered) {
+            try {
+                registerReceiver(
+                    screenReceiver,
+                    IntentFilter().apply {
+                        addAction(Intent.ACTION_SCREEN_OFF)
+                        addAction(Intent.ACTION_SCREEN_ON)
+                    }
+                )
+                screenReceiverRegistered = true
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // The service can start before the activity ever runs (quick tile,
         // auto-reconnect after process death), so it seeds the language
@@ -2391,6 +2505,9 @@ class RasaNetVpnService : VpnService(), NativeCore.CoreCallback, PsiphonTunnel.H
                 // off" latch and the backoff counter, so a manual retry always
                 // starts from the first, shortest delay.
                 userInitiatedStop.set(false)
+                // The user asked for this session, so it is allowed to come back
+                // if the system kills the process — see BackgroundGuard.
+                BackgroundGuard.setTunnelWanted(this, true)
                 // The seal is over too: this connect either replaces the blocking TUN
                 // with a working tunnel or fails on its own terms. Left set, a failed
                 // manual retry would be treated as "still sealed from the old drop".
@@ -2403,6 +2520,7 @@ class RasaNetVpnService : VpnService(), NativeCore.CoreCallback, PsiphonTunnel.H
             }
             ACTION_CANCEL_CONNECT -> {
                 userInitiatedStop.set(true)
+                BackgroundGuard.setTunnelWanted(this, false)
                 paused.set(false)
                 reconnectRequested.set(false)
                 cancelAutoReconnect()
@@ -2414,6 +2532,8 @@ class RasaNetVpnService : VpnService(), NativeCore.CoreCallback, PsiphonTunnel.H
                 // The one place that means "the user wants this off". Auto-reconnect
                 // reads this latch and stays out of the way.
                 userInitiatedStop.set(true)
+                // And the background latch: nothing may bring this tunnel back.
+                BackgroundGuard.setTunnelWanted(this, false)
                 // A disconnect from the notification is the end of the session, so
                 // the paused state cannot survive it: otherwise a later auto- or
                 // manual reconnect would find a stale latch.
@@ -2548,6 +2668,18 @@ class RasaNetVpnService : VpnService(), NativeCore.CoreCallback, PsiphonTunnel.H
     }
 
     override fun onDestroy() {
+        // Before anything else: the CPU lock and the screen receiver belong to
+        // this instance. Left behind, the lock outlives the tunnel — the one way
+        // a partial wake lock actually drains a battery.
+        try {
+            if (screenReceiverRegistered) unregisterReceiver(screenReceiver)
+        } catch (_: Exception) {
+        }
+        screenReceiverRegistered = false
+        try {
+            tunnelWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {
+        }
         cancelAutoReconnect()
         stopTorProgressPolling()
         stopTunnel(notify = false)
@@ -2574,6 +2706,7 @@ class RasaNetVpnService : VpnService(), NativeCore.CoreCallback, PsiphonTunnel.H
     override fun onRevoke() {
         ConnectionLog.record("VPN permission revoked by the system")
         userInitiatedStop.set(true)
+        BackgroundGuard.setTunnelWanted(this, false)
         // Same reason as ACTION_DISCONNECT: the consent this reconnect would restart
         // into is exactly what was just taken away, so the latch must not survive.
         reconnectRequested.set(false)
@@ -3607,6 +3740,9 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
                     return@scheduleWithFixedDelay
                 }
                 if (!connected.get()) return@scheduleWithFixedDelay
+                // The session is live: make sure the CPU is awake for it while the
+                // screen is off, and drop the lock if it is not.
+                syncWakeLock()
                 val dead = tunnelIsDead() ?: return@scheduleWithFixedDelay
                 // SHARD can usually be repaired without a disconnect: the pool has
                 // other nodes and the TUN, tun2socks and the front-end are all still
@@ -3686,6 +3822,13 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
      * Everything checked here is a local liveness flag; nothing blocks.
      */
     private fun tunnelIsDead(): String? {
+        // During Doze the CPU is suspended between maintenance windows, so every
+        // signal below — a socket probe, a byte counter that has not moved, the
+        // absence of packets at the TUN — reports exactly what a healthy tunnel
+        // looks like while the device sleeps. Returning "unknown" here is not
+        // leniency: it is refusing to end a session on evidence the platform
+        // would not let us collect. The next interactive tick judges normally.
+        if (deviceIsIdle()) return null
         // Whole-device routing is common to Psiphon, the chain and Tor. Without
         // it, packets from the TUN reach nothing regardless of tunnel state.
         //
@@ -5557,6 +5700,15 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
 
     private fun stopTunnel(notify: Boolean = true, teardownService: Boolean = true) {
         stopRequested.set(true)
+        // Nothing left to keep awake. Dropped here rather than at the end of the
+        // method so no early return can leave the CPU lock held on a dead
+        // session; a legitimate reconnect takes it back on the next watchdog
+        // tick, which is within 30 s.
+        try {
+            tunnelWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {
+        }
+
         // The watchdog must go first: it is what turns a teardown into a
         // reconnect, and leaving it armed while we dismantle the data path would
         // make it fire on the wreckage of a session that is deliberately ending.

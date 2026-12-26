@@ -9368,6 +9368,10 @@ class MainActivity : Activity() {
     }
 
     private fun showConnected(restored: Boolean = false) {
+        // First successful session on this install: offer the Doze allow-list.
+        // Asked here, not at launch, because this is the one moment the user can
+        // see that the tunnel works and therefore cares whether it survives.
+        maybeOfferKeepAlive()
         // The winner of a one-time Auto Scan is recorded here and nowhere else: this
         // is the only point in the app that means "traffic really passes", which is
         // the whole bar the ladder was searching for. A no-op when no scan is running.
@@ -10078,6 +10082,76 @@ class MainActivity : Activity() {
      * The opposite — claiming a whitelist that may not exist — is what hides the
      * setting from the user who needs it most.
      */
+    /**
+     * Offer the battery-optimisation exemption once per install.
+     *
+     * This is the answer to "it disconnects by itself in the background". Every
+     * aggressive ROM (MIUI/HyperOS, EMUI, One UI, ColorOS) kills background
+     * services that are not on the Doze allow-list, and the VPN goes down with
+     * them. Android's documented way to ask is this dialog; the Settings row that
+     * does the same thing is still there for anyone who declines or changes their
+     * mind, and [BackgroundGuard.requestExemption] falls back to the full list on
+     * ROMs that strip the one-tap intent.
+     *
+     * Shown at most once: [BackgroundGuard.shouldOfferPrompt] answers false as
+     * soon as the flag is written, and a user who taps "Later" is not asked
+     * again — nagging is how an app gets its notifications switched off.
+     */
+    private fun maybeOfferKeepAlive() {
+        try {
+            if (!BackgroundGuard.shouldOfferPrompt(this)) return
+            BackgroundGuard.markPromptOffered(this)
+            val dialog = Dialog(this).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
+            val sheet = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(24), dp(24), dp(24), dp(20))
+                background = roundedBackground(SURFACE, 28, SURFACE)
+            }
+            sheet.addView(label(
+                Strings.t("Keep running in the background"), 20f, INK, TypefaceStyle.MEDIUM,
+            ))
+            sheet.addView(label(
+                Strings.t(
+                    "Android suspends background apps to save power, and a suspended tunnel looks exactly like a dropped one. Allowing this app to ignore battery optimisation is the documented fix, and it is what keeps the connection up with the screen off."
+                ),
+                14f, MUTED,
+            ), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(10) })
+            val buttons = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = resources.configuration.layoutDirection
+            }
+            buttons.addView(createSettingsButton(Strings.t("Later")) {
+                dialog.dismiss()
+            }, LinearLayout.LayoutParams(0, dp(52), 1f))
+            buttons.addView(createSettingsButton(
+                Strings.t("Allow"),
+                backgroundOverride = primary,
+                textColorOverride = primaryContainer,
+            ) {
+                dialog.dismiss()
+                requestBatteryOptimization()
+            }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(10) })
+            sheet.addView(buttons, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52),
+            ).apply { topMargin = dp(18) })
+            dialog.setContentView(ScrollView(this).apply {
+                setPadding(dp(16), 0, dp(16), dp(16))
+                addView(sheet)
+            })
+            dialog.show()
+            dialog.window?.apply {
+                mirrorDialog(dialog)
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setDimAmount(0.62f)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+                setGravity(Gravity.BOTTOM)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun isBatteryExempted(): Boolean {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
         return pm.isIgnoringBatteryOptimizations(packageName)

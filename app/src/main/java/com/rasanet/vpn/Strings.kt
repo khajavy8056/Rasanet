@@ -208,6 +208,17 @@ object Strings {
         "Cache & refresh" to Triple("Cache & refresh", "کش و به‌روزرسانی", "缓存与刷新"),
         "Canada" to Triple("Canada", "کانادا", "加拿大"),
         "Cancel" to Triple("Cancel", "انصراف", "取消"),
+        "Keep running in the background" to Triple(
+            "Keep running in the background",
+            "اجرا در پس‌زمینه",
+            "后台保持运行",
+        ),
+        "Android suspends background apps to save power, and a suspended tunnel looks exactly like a dropped one. Allowing this app to ignore battery optimisation is the documented fix, and it is what keeps the connection up with the screen off." to Triple(
+            "Android suspends background apps to save power, and a suspended tunnel looks exactly like a dropped one. Allowing this app to ignore battery optimisation is the documented fix, and it is what keeps the connection up with the screen off.",
+            "اندروید برای صرفه‌جویی در باتری، برنامه‌های پس‌زمینه را متوقف می‌کند و تونل متوقف‌شده دقیقاً مثل تونل قطع‌شده دیده می‌شود. استثنا کردن این برنامه از بهینه‌سازی باتری، راه رسمی حل این مشکل است و همان چیزی است که اتصال را با صفحهٔ خاموش نگه می‌دارد.",
+            "Android 为省电会挂起后台应用，被挂起的隧道看起来和断开的隧道一模一样。允许本应用忽略电池优化是官方解决办法，也是息屏后连接不断的原因。",
+        ),
+        "Allow" to Triple("Allow", "اجازه بده", "允许"),
         "Check for updates" to Triple("Check for updates", "بررسی به‌روزرسانی", "检查更新"),
         "Check the server and try again" to Triple("Check the server and try again", "سرور را بررسی کنید و دوباره امتحان کنید", "请检查服务器后重试"),
         "Checking for updates" to Triple("Checking for updates", "در حال بررسی بروزرسانی", "正在检查更新"),
