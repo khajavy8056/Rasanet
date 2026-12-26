@@ -220,6 +220,42 @@ object Strings {
         ),
         "Allow" to Triple("Allow", "اجازه بده", "允许"),
         "Tap to connect" to Triple("Tap to connect", "برای اتصال بزن", "点按连接"),
+        "Rung %d of %d — %s" to Triple(
+            "Rung %d of %d — %s",
+            "پلهٔ %d از %d — %s",
+            "第 %d/%d 级 — %s",
+        ),
+        "Exit was inside Iran — trying the next method" to Triple(
+            "Exit was inside Iran — trying the next method",
+            "خروج داخل ایران بود — روش بعدی امتحان می‌شود",
+            "出口在伊朗境内——正在尝试下一种方式",
+        ),
+        "The exit is inside Iran in this mode — try another mode" to Triple(
+            "The exit is inside Iran in this mode — try another mode",
+            "در این حالت خروج داخل ایران است — حالت دیگری را امتحان کن",
+            "该模式下出口仍在伊朗境内——请换一个模式",
+        ),
+        "Forget this network's winner and search again" to Triple(
+            "Forget this network's winner and search again",
+            "برندهٔ این شبکه را فراموش کن و دوباره جستجو کن",
+            "忘记该网络的胜出方式并重新搜索",
+        ),
+        "Mode memory cleared — the ladder starts from the top" to Triple(
+            "Mode memory cleared — the ladder starts from the top",
+            "حافظهٔ حالت پاک شد — نردبان از ابتدا شروع می‌شود",
+            "已清除模式记忆——将从第一级开始",
+        ),
+        "More" to Triple("More", "بیشتر", "更多"),
+        "Show advanced settings" to Triple(
+            "Show advanced settings",
+            "نمایش تنظیمات پیشرفته",
+            "显示高级设置",
+        ),
+        "TLS curves, TUN engine, SOCKS port, CDN fronting, per-transport tuning" to Triple(
+            "TLS curves, TUN engine, SOCKS port, CDN fronting, per-transport tuning",
+            "منحنی TLS، موتور TUN، پورت SOCKS، CDN fronting و تنظیم هر ترنسپورت",
+            "TLS 曲线、TUN 引擎、SOCKS 端口、CDN 前置与各传输调优",
+        ),
         "General" to Triple("General", "عمومی", "通用"),
         "Speed" to Triple("Speed", "سرعت", "速度"),
         "Gaming" to Triple("Gaming", "گیمینگ", "游戏"),

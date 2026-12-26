@@ -51,6 +51,16 @@ class ExpandableSection(
 ) : LinearLayout(context) {
 
     private var sectionTitle: String = title
+
+    /**
+     * The caption this section was built with.
+     *
+     * Public because the settings page decides which sections belong behind
+     * "advanced" *after* they are built — the body lambdas register row fields
+     * (rows that other code refreshes by name), so filtering at construction time
+     * would mean either skipping that registration or duplicating it.
+     */
+    val title: String get() = sectionTitle
     private val density = resources.displayMetrics.density
 
     private val content: LinearLayout

@@ -19,13 +19,16 @@ import android.graphics.Paint
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.widget.ImageView.ScaleType
+import android.net.ConnectivityManager
 import android.net.Uri
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.telephony.TelephonyManager
 import android.provider.Settings as AndroidSettings
 import android.text.InputType
 import android.text.SpannableStringBuilder
@@ -169,6 +172,18 @@ class MainActivity : Activity() {
     // peer so the next retry actually scans.
     private var consecutiveFakeWireguard = 0
     private var autoScanIndex = -1
+
+    /**
+     * The rungs this session is climbing: the active mode's ladder, mapped to
+     * the transports this build actually has.
+     *
+     * It replaced the fixed four-transport [AUTO_SCAN_LADDER]: General walks
+     * WireGuard → MASQUE → SHARD, Extreme walks WoW → Psiphon → SHARD → Tor →
+     * Foxy, Gaming walks MASQUE → WireGuard. The mechanics of the walk did not
+     * need to change — only where the list comes from — which is why this field
+     * exists instead of a second ladder implementation.
+     */
+    private var ladderRungs: List<Protocol> = emptyList()
     /**
      * The transport selected before the scan started, restored if the whole ladder
      * fails.
@@ -1586,6 +1601,24 @@ class MainActivity : Activity() {
         })
         addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
         addView(statusLed, LinearLayout.LayoutParams(dp(9), dp(9)).apply { marginEnd = dp(10) })
+        // The overflow menu. It holds the destinations the bottom bar also
+        // reaches — map, traffic, log, about, donate — plus the one action that
+        // has no other home: forget this network's ladder winner and search again.
+        // It exists because the island bar is a shortcut, not the only door, and
+        // a redesign that hides Settings behind one affordance ages badly.
+        addView(ImageView(this@MainActivity).apply {
+            setImageResource(R.drawable.ic_overflow)
+            contentDescription = Strings.t("More")
+            isClickable = true
+            isFocusable = true
+            val p = dp(10)
+            setPadding(p, p, p, p)
+            setColorFilter(MUTED)
+            val outValue = android.util.TypedValue()
+            context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outValue, true)
+            setBackgroundResource(outValue.resourceId)
+            setOnClickListener { showOverflowMenu() }
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
         addView(ImageView(this@MainActivity).apply {
             setImageResource(R.drawable.ic_settings)
             contentDescription = "تنظیمات"
@@ -2461,6 +2494,9 @@ class MainActivity : Activity() {
                 }
                 ipRetryAttempt = 0
                 exitNodeCard.render(ip, country.takeIf { it.isNotBlank() }, isTunnelActive())
+                // The AI-agent mode's hard rule, enforced on the only evidence
+                // that means anything: the address traffic actually leaves from.
+                enforceExitPolicy(country.takeIf { it.isNotBlank() })
                 // The same address, now with a latitude and longitude: before a
                 // connect this is the user's own city, after one it is the exit.
                 syncMapPlaces(ip)
@@ -2480,6 +2516,49 @@ class MainActivity : Activity() {
                     .setInterpolator(motionInterpolator).start()
             }
         }.start()
+    }
+
+    /**
+     * Refuse an exit inside Iran when the active mode forbids it.
+     *
+     * The AI-agent mode exists for one reason: services that geo-block Iran must
+     * see a foreign address. A tunnel that is up but exits inside Iran is worse
+     * than no tunnel at all in that mode — every request still gets the block,
+     * and the app would be claiming success. So the verdict is taken from the
+     * address the traffic really leaves from, and a bad verdict climbs the ladder
+     * exactly like a failed handshake does.
+     *
+     * Unknown country is not a failure: the lookup is a third-party HTTP call and
+     * it fails on censored networks, which is precisely where this mode is used.
+     * Tearing down a working tunnel because a geolocation lookup timed out would
+     * be the wrong kind of strict.
+     */
+    private fun enforceExitPolicy(country: String?) {
+        val mode = Modes.active(this)
+        if (!mode.requireExitOutsideIran) return
+        val code = country?.trim()?.uppercase().orEmpty()
+        if (code.isEmpty()) {
+            ConnectionLog.record("${mode.enLabel}: exit country unknown, keeping the tunnel")
+            return
+        }
+        if (code != "IR") {
+            if (mode.preferredExits.isNotEmpty() && code !in mode.preferredExits) {
+                ConnectionLog.record(
+                    "${mode.enLabel}: exit $code is outside Iran but not in the preferred list " +
+                        "(${mode.preferredExits.joinToString(", ")})"
+                )
+            }
+            return
+        }
+        ConnectionLog.record("${mode.enLabel}: exit is inside Iran — refusing it")
+        // Only worth climbing when there is a rung left; otherwise the honest
+        // outcome is a visible failure, not a loop.
+        if (autoScanIndex >= 0 && autoScanIndex + 1 < ladderRungs.size) {
+            toastShort(Strings.t("Exit was inside Iran — trying the next method"))
+            advanceAutoScan()
+        } else {
+            showFailure(Strings.t("The exit is inside Iran in this mode — try another mode"))
+        }
     }
 
     private fun fetchPublicIp(allowed: () -> Boolean): Pair<String, String> {
@@ -4848,6 +4927,28 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(26) })
+        // THE ADVANCED TOGGLE, and the filter it drives.
+        //
+        // The settings page had fourteen sections and about fifty rows, most of
+        // them a question only an engineer asks: which TLS curve preset, which TUN
+        // engine, the SOCKS port, the CDN SNI hostnames, the WireGuard data check.
+        // The user's words were "keep the usual ones, drop the very specialised
+        // ones" — so the specialised ones are still here and still work, behind one
+        // switch, and the default page is nine rows of things that change how the
+        // tunnel behaves for a normal person.
+        content.addView(createToggleRow(
+            Strings.t("Show advanced settings"),
+            Strings.t("TLS curves, TUN engine, SOCKS port, CDN fronting, per-transport tuning"),
+            advancedSettingsEnabled(),
+        ) { on ->
+            preferences().edit().putBoolean(ADVANCED_SETTINGS, on).apply()
+            ConnectionLog.record("Advanced settings " + if (on) "shown" else "hidden")
+            reloadSettingsRows()
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(26) })
+        applyAdvancedFilter(content)
         scroll.addView(content)
         page.addView(scroll)
         page.setOnApplyWindowInsetsListener { _, insets ->
@@ -9240,10 +9341,75 @@ class MainActivity : Activity() {
      *    apps at a local port would break them silently.
      */
     private fun shouldAutoScan(): Boolean {
-        if (preferences().getBoolean(AUTO_SCAN_DONE, false)) return false
-        if (selectedProtocol !in AUTO_SCAN_LADDER) return false
         if (CoreConfig.proxyOnly(this)) return false
-        return true
+        // One rung is not a ladder. Custom has none and Tor-only has nothing to
+        // escalate to; running the machinery for them would only arm timers that
+        // can never advance.
+        return modeRungs().size >= 2
+    }
+
+    /**
+     * The active mode's ladder, mapped to transports this build actually has.
+     *
+     * `androidAvailable` is the filter, not a courtesy: a rung naming a transport
+     * that is compiled out (or not ported yet — "lantern" is declared in the Speed
+     * ladder ahead of its sidecar) must be skipped rather than attempted, or the
+     * ladder would burn its whole budget on a rung that cannot start.
+     */
+    private fun modeRungs(): List<Protocol> = Modes.active(this).ladder
+        .mapNotNull { name ->
+            Protocol.entries.firstOrNull { it.coreName == name && it.androidAvailable }
+        }
+        .distinct()
+
+    /**
+     * A stable name for the network this device is on.
+     *
+     * The ladder's memory is per network on purpose: WireGuard is usually open on
+     * home broadband and blocked on a carrier that fingerprints it, so a winner
+     * remembered globally would be wrong half the time. Carrier (SIM operator, or
+     * the registered network's operator when the SIM is roaming) plus "is this
+     * Wi-Fi" is enough to tell those apart without asking for a location
+     * permission — an SSID would be a better key and costs ACCESS_FINE_LOCATION,
+     * which is not a trade this app makes for a cache key.
+     */
+    private fun networkFingerprint(): String {
+        val wifi = try {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        } catch (_: Exception) {
+            false
+        }
+        if (wifi) return "wifi"
+        val operator = try {
+            val telephony = getSystemService(TelephonyManager::class.java)
+            telephony?.simOperator?.takeIf { it.isNotBlank() }
+                ?: telephony?.networkOperator?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+        return operator ?: "unknown"
+    }
+
+    /** Where the winner for this mode *and* this network is remembered. */
+    private fun ladderWinnerKey(): String =
+        "ladder_winner_${Modes.active(this).enLabel}_${networkFingerprint()}"
+
+    /** The transport that last carried traffic here, if the memory has one. */
+    private fun ladderWinner(): Protocol? = preferences()
+        .getString(ladderWinnerKey(), null)
+        ?.let { name -> Protocol.entries.firstOrNull { it.coreName == name } }
+
+    /**
+     * Remember [protocol] as the winner for this mode and network.
+     *
+     * Written only from a rung that verified — see [completeAutoScan] — so the
+     * stored answer is always "this actually moved bytes here", never "this is
+     * what we tried first".
+     */
+    private fun rememberLadderWinner(protocol: Protocol) {
+        preferences().edit().putString(ladderWinnerKey(), protocol.coreName).apply()
     }
 
     /**
@@ -9254,11 +9420,22 @@ class MainActivity : Activity() {
      * rail before their first connect gets their pick tried first.
      */
     private fun beginAutoScan() {
+        val rungs = modeRungs()
+        if (rungs.isEmpty()) return
+        ladderRungs = rungs
         autoScanBefore = selectedProtocol
-        autoScanIndex = AUTO_SCAN_LADDER.indexOf(selectedProtocol).coerceAtLeast(0)
+        // Start where this network last succeeded; failing that, where the user
+        // is; failing that, at the top. Climbing from the remembered winner means
+        // a returning user pays one handshake, not four.
+        val winner = ladderWinner()
+        val start = winner?.let { rungs.indexOf(it) }?.takeIf { it >= 0 }
+            ?: rungs.indexOf(selectedProtocol).takeIf { it >= 0 }
+            ?: 0
+        autoScanIndex = start
         autoScanToken++
         ConnectionLog.record(
-            "Auto Scan: first connect — trying ${AUTO_SCAN_LADDER.drop(autoScanIndex).joinToString(", ") { it.label }}"
+            "Ladder (${Modes.active(this).enLabel}, ${networkFingerprint()}): " +
+                rungs.drop(start).joinToString(" → ") { it.label }
         )
     }
 
@@ -9291,7 +9468,7 @@ class MainActivity : Activity() {
         // next one, or its timeout would fire into the new attempt.
         autoScanToken++
         val next = autoScanIndex + 1
-        if (next >= AUTO_SCAN_LADDER.size) {
+        if (next >= ladderRungs.size) {
             ConnectionLog.record("Auto Scan: no transport carried traffic on this network")
             // Latch even when nothing carried: the scan is done either way.
             // Otherwise every later cold start repeats the whole ladder.
@@ -9301,7 +9478,7 @@ class MainActivity : Activity() {
         }
         autoScanIndex = next
         autoScanSettling = true
-        val protocol = AUTO_SCAN_LADDER[next]
+        val protocol = ladderRungs[next]
         ConnectionLog.record("Auto Scan: ${protocol.label} next")
         if (stopCurrent) {
             // Keeps the abandoned rung's DISCONNECTED broadcast from painting "Not
@@ -9314,7 +9491,10 @@ class MainActivity : Activity() {
         // user watches the search move — this is the whole point of doing it here
         // rather than inside the service.
         updateConnectionMode(protocol)
-        showConnectionProgress(Strings.t("Auto Scan"), "Trying ${protocol.label}…")
+        showConnectionProgress(
+            Modes.active(this).label,
+            Strings.tf("Rung %d of %d — %s", next + 1, ladderRungs.size, protocol.label),
+        )
         // The previous rung's session may still be unwinding. Consent is already
         // granted at this point (the first rung asked for it), so this goes straight
         // to the service.
@@ -9351,6 +9531,12 @@ class MainActivity : Activity() {
         // complete balanced H2/IPv4 gateway scan.
         Protocol.MASQUE -> if (CoreConfig.mimArmed(this)) 300_000L else 300_000L
         Protocol.WARP_IN_WARP -> 55_000L
+        // Psiphon negotiates its own strategy ladder before it moves a byte, and
+        // Tor bootstraps: both need more wall clock than a WARP handshake and far
+        // less than SHARD's node race.
+        Protocol.PSIPHON -> 120_000L
+        Protocol.TOR -> 180_000L
+        Protocol.FOXY -> 90_000L
         else -> 240_000L // SHARD: 31 slices x12s=372s worst, 5 successes at slice 19 ≈228s — 240 covers it; 45s killed slice 4/31
     }
 
@@ -9374,9 +9560,9 @@ class MainActivity : Activity() {
             if (visualState == PrismDialView.State.CONNECTED ||
                 visualState == PrismDialView.State.DEGRADED
             ) return@postDelayed
-            val protocol = AUTO_SCAN_LADDER[rung]
+            val protocol = ladderRungs.getOrNull(rung) ?: return@postDelayed
             ConnectionLog.record(
-                "Auto Scan: ${protocol.label} did not carry traffic in" +
+                "${Modes.active(this).label}: ${protocol.label} did not carry traffic in" +
                     " ${autoScanBudgetMs(protocol) / 1000}s"
             )
             // Cancels the verification gate too: it may still be waiting on bytes
@@ -9386,7 +9572,7 @@ class MainActivity : Activity() {
             if (!advanceAutoScan()) {
                 showFailure(Strings.t("No transport connected on this network — try again or pick one yourself"))
             }
-        }, autoScanBudgetMs(AUTO_SCAN_LADDER[rung]))
+        }, autoScanBudgetMs(protocol))
     }
 
     /**
@@ -9398,7 +9584,13 @@ class MainActivity : Activity() {
      */
     private fun completeAutoScan() {
         if (autoScanIndex < 0) return
-        ConnectionLog.record("Auto Scan: ${selectedProtocol.label} works — remembered for next time")
+        // The memory the next connect starts from: this transport, this mode, this
+        // network. Written here and only here, because this is the one call site
+        // that means "traffic really passed".
+        rememberLadderWinner(selectedProtocol)
+        ConnectionLog.record(
+            "${Modes.active(this).label}: ${selectedProtocol.label} works here — remembered"
+        )
         preferences().edit().putBoolean(AUTO_SCAN_DONE, true).apply()
         endAutoScan(restoreSelection = false)
     }
@@ -9538,8 +9730,9 @@ class MainActivity : Activity() {
         // screen cannot tell an automatic search from an ordinary connect.
         if (autoScanIndex >= 0) {
             connectionTitle.text = Strings.t("Auto Scan")
-            connectionDetail.text = Strings.tf("Trying %s", AUTO_SCAN_LADDER[autoScanIndex].label) +
-                Strings.tf(" (%s of %s)", autoScanIndex + 1, AUTO_SCAN_LADDER.size)
+            val rung = ladderRungs.getOrNull(autoScanIndex) ?: selectedProtocol
+            connectionDetail.text = Strings.tf("Trying %s", rung.label) +
+                Strings.tf(" (%s of %s)", autoScanIndex + 1, ladderRungs.size.coerceAtLeast(1))
         } else {
             connectionTitle.text = title
             connectionDetail.text = detail
@@ -10149,6 +10342,99 @@ class MainActivity : Activity() {
 
     private fun appVersion(): String =
         packageManager.getPackageInfo(packageName, 0).versionName ?: "Unknown"
+
+    /**
+     * Everything the app can be, in one sheet.
+     *
+     * The five page destinations duplicate the island bar on purpose: a tab bar is
+     * a convenience and this is the complete list, so a user who never notices the
+     * bar is not locked out of anything. The last entry is the one the ladder
+     * needs — clearing the per-network winner is how someone says "that first
+     * transport worked yesterday but it is hopeless today".
+     */
+    private fun showOverflowMenu() {
+        val options = listOf(
+            Strings.t("Map"),
+            Strings.t("Traffic monitor"),
+            Strings.t("Log"),
+            Strings.t("About"),
+            Strings.t("Donate"),
+            Strings.t("Forget this network's winner and search again"),
+        )
+        showChoiceSheet(
+            title = Strings.t("More"),
+            subtitle = Strings.tf("%s · %s", Modes.active(this).label, networkFingerprint()),
+            options = options,
+            selected = "",
+            label = { it },
+            description = { "" },
+            scrollable = true,
+        ) { chosen ->
+            when (chosen) {
+                options[0] -> onTabSelected(1)
+                options[1] -> openTrafficMonitorScreen()
+                options[2] -> openLogsScreen()
+                options[3] -> onTabSelected(3)
+                options[4] -> openDonateScreen()
+                else -> {
+                    preferences().edit().remove(ladderWinnerKey()).apply()
+                    toastShort(Strings.t("Mode memory cleared — the ladder starts from the top"))
+                    if (TunnelStatus.isActive()) {
+                        startService(Intent(this, RasaNetVpnService::class.java)
+                            .setAction(RasaNetVpnService.ACTION_DISCONNECT))
+                    }
+                    autoScanIndex = -1
+                    autoScanToken++
+                }
+            }
+        }
+    }
+
+    /** Whether the specialised half of Settings is on show. Off by default. */
+    private fun advancedSettingsEnabled(): Boolean =
+        preferences().getBoolean(ADVANCED_SETTINGS, false)
+
+    /**
+     * Sections that only mean something to someone tuning a transport by hand.
+     *
+     * Grouped rather than row-by-row on purpose: a section is a question ("how
+     * does this transport behave"), and half a section behind a switch is worse
+     * than the whole thing — a user who opens CONNECTION to change MTU would find
+     * the other ten rows missing and no way to tell why.
+     */
+    private val advancedSections = setOf(
+        // CONNECTION is deliberately NOT here. Two things a normal user needs live
+        // inside it: the MTU screen (which explains itself and whose "automatic"
+        // mode is the default) and the Foxy sign-in, without which that transport
+        // cannot run at all. Hiding a section that contains a login is how a
+        // feature becomes unreachable.
+        "CONNECTION SHAPING",
+        "ROUTING",
+        "ANTI-DPI",
+        "TROUBLESHOOTING",
+        "PSIPHON",
+        "TOR",
+        "SHARD",
+    )
+
+    /**
+     * Hide the advanced sections unless the switch is on.
+     *
+     * GONE, not removed: every row inside them registered itself with a field
+     * (`mtuRow`, `cdnSniRow`, the per-transport labels) that other code updates
+     * after a change. Removing the views would leave those refreshes pointing at
+     * detached objects, and the next change made from anywhere else would silently
+     * update nothing.
+     */
+    private fun applyAdvancedFilter(content: LinearLayout) {
+        if (advancedSettingsEnabled()) return
+        for (index in 0 until content.childCount) {
+            val child = content.getChildAt(index)
+            if (child is ExpandableSection && child.title in advancedSections) {
+                child.visibility = View.GONE
+            }
+        }
+    }
 
     private fun createSettingsButton(
         text: String,
@@ -11096,6 +11382,7 @@ class MainActivity : Activity() {
         const val PERF_PROFILE = "perf_profile"
         const val H2_FRAGMENTATION = "h2_fragmentation"
         const val MIXED_CASE_SNI = "mixed_case_sni"
+        const val ADVANCED_SETTINGS = "advanced_settings"
         // The FALLBACK_* colours that used to live here are gone: they were the
         // last copy of the retired green-grey palette, unreferenced since the
         // Prism palette landed, and with a second palette in play a stray hex

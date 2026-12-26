@@ -86,6 +86,7 @@ object Modes {
     private const val P_MTU_MASQUE = "mtu_masque"
     private const val P_MTU_WIREGUARD = "mtu_wireguard"
     private const val P_MTU_WOW = "mtu_wow"
+    private const val P_EXIT_COUNTRY = "warp_exit_country"
 
     /** Values shared by every mode that has no opinion of its own. */
     private val SAFE_DEFAULTS: Map<String, Any> = mapOf(
@@ -98,6 +99,8 @@ object Modes {
         P_CURVE to "chrome",
         P_SCANNER to "ptech-ipv4",
         P_CHAIN to false,
+        // "Whichever edge answers first" — the AI mode overrides this to GB.
+        P_EXIT_COUNTRY to "auto",
     )
 
     val ALL: List<Mode> = listOf(
@@ -268,12 +271,19 @@ object Modes {
                 // Public DoH only. The point of this mode is that no resolver, and
                 // no exit, is inside Iran.
                 P_DNS to "https://1.1.1.1/dns-query, https://dns.google/dns-query",
-                // The verification the mode is named for.
+                // The verification the mode is named for, plus the exit pin the
+                // service's own AI-exit walk reads.
                 P_WG_CHECK to true,
+                P_EXIT_COUNTRY to "GB",
             ),
             scanBudgetMs = 60_000L,
             requireExitOutsideIran = true,
-            preferredExits = listOf("DE", "NL", "US", "FI", "FR"),
+            // GB/US/IT, not a wish list: the service already carries an AI-exit
+            // path that seeds, pins and rotates the WARP exit across exactly those
+            // three countries (RasaNetVpnService.AI_COUNTRIES), and a mode asking
+            // for a different set would fight it. All three open the services this
+            // mode exists for, and none of them is Iran.
+            preferredExits = listOf("GB", "US", "IT"),
         ),
 
         // ── 7. Custom ──────────────────────────────────────────────────────
