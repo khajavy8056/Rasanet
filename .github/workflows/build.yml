@@ -134,6 +134,15 @@ jobs:
           packages: "ndk;26.3.11579264 cmake;3.22.1"
           accept-android-sdk-licenses: "true"
 
+      # The Lantern/Radiance sidecar is a Go program; the APK's preBuild task
+      # compiles it with the NDK toolchain below. Pinned to the version its
+      # go.mod requires so a runner image bump cannot change what ships.
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.10'
+          cache-dependency-path: core/lanternbridge/go.sum
+
       - name: Install Rust and targets
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y

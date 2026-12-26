@@ -64,3 +64,5 @@ keystore.env
 *.env
 make-release.py
 gh_2.62.0_linux_amd64/
+app/src/main/jniLibs/*/liblantern.so
+app/src/main/jniLibs/*/libc++_shared.so

@@ -13,6 +13,13 @@ as the upstream project was. Vendored components keep their own licenses:
 - `core/aether/` — the upstream Rust tunnel core
 - `app/src/main/cpp/badvpn/`, `app/src/main/cpp/hev/` — badvpn / lwIP, hev-socks5-tunnel
 - Psiphon, Tor, Xray-core, sing, lyrebird and the AnyTLS sidecar (`anytls/`)
+- `core/lanternbridge/` — the Lantern sidecar: **Radiance, GPL-3.0**
+  ([licenses/RADIANCE-GPL-3.0.txt](licenses/RADIANCE-GPL-3.0.txt)), built with the Go
+  toolchain, **BSD-3-Clause** ([licenses/GO-BSD-3-CLAUSE.txt](licenses/GO-BSD-3-CLAUSE.txt)),
+  which also covers the sing-box-minimal fork it links. The sidecar is a separate Android
+  executable compiled from the sources in this repository by `core/lanternbridge/build-android.sh`
+  during every APK build, so the corresponding source of the GPL part ships with the APK's
+  source, not just alongside it.
 
 Redistributing a modified build means keeping the source available under the same license and
 keeping this attribution intact.
@@ -31,6 +38,9 @@ Rebrand date: 2025-12-25 (AGPL-3.0 §5 asks modified files to carry a change not
 - **Links:** every repository, release, badge, issue and runtime-mirror URL now points at
   <https://github.com/khajavy8056/Rasanet>.
 - **Removed:** the upstream Telegram channel row (the new project does not run that channel).
+- **Added:** the Lantern transport (`core/lanternbridge/`, `LanternEngine.kt`, a `LANTERN`
+  case in `RasaNetVpnService`) and connection modes (`Modes.kt`). Both are new code, not
+  upstream; nothing in the Aether engine or the existing transports was modified for them.
 - **Unchanged:** the engine. The Rust core, the vendored packet engines, the transports, the
   relay request headers (`X-MSN-*`), the relay hostnames and every `AETHER_*` key are shipped
   exactly as they were. See "Deliberately unchanged by the rebrand" in

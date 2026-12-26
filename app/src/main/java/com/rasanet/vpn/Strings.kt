@@ -246,6 +246,22 @@ object Strings {
             "已清除模式记忆——将从第一级开始",
         ),
         "More" to Triple("More", "بیشتر", "更多"),
+        "Lantern" to Triple("Lantern", "لنترن", "Lantern"),
+        "Starting Lantern public servers…" to Triple(
+            "Starting Lantern public servers…",
+            "در حال راه‌اندازی سرورهای عمومی لنترن…",
+            "正在启动 Lantern 公共服务器…",
+        ),
+        "Lantern connected" to Triple(
+            "Lantern connected",
+            "لنترن وصل شد",
+            "Lantern 已连接",
+        ),
+        "Public Lantern servers via Radiance" to Triple(
+            "Public Lantern servers via Radiance",
+            "سرورهای عمومی لنترن با هستهٔ Radiance",
+            "通过 Radiance 使用 Lantern 公共服务器",
+        ),
         "Show advanced settings" to Triple(
             "Show advanced settings",
             "نمایش تنظیمات پیشرفته",

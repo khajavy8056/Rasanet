@@ -164,6 +164,32 @@ android {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
 }
 
+// Lantern/Radiance is a separate Android PIE executable, not a gomobile AAR.
+// That is deliberate: Psiphon already ships libgojni.so and the go.Seq classes,
+// and a second gomobile archive would collide with both. The sidecar only binds
+// a loopback SOCKS port; RasaNet remains the sole owner of the VpnService and
+// the device TUN.
+//
+// Only the ABIs this invocation targets are compiled — a per-ABI release job
+// ships one APK, and building all three would triple its slowest step.
+val buildLanternSidecar = tasks.register<Exec>("buildLanternSidecar") {
+    group = "build"
+    description = "Builds the Lantern/Radiance sidecar binaries for the target ABIs"
+    val buildScript = rootProject.file("core/lanternbridge/build-android.sh")
+    commandLine("bash", buildScript.absolutePath)
+    workingDir(rootProject.projectDir)
+    environment("ANDROID_HOME", android.sdkDirectory.absolutePath)
+    environment("ANDROID_SDK_ROOT", android.sdkDirectory.absolutePath)
+    environment("ANDROID_NDK_HOME", "${android.sdkDirectory.absolutePath}/ndk/26.3.11579264")
+    environment("ANDROID_NDK_ROOT", "${android.sdkDirectory.absolutePath}/ndk/26.3.11579264")
+    environment("LANTERN_ABIS", targetAbis.joinToString(" "))
+    inputs.dir(rootProject.file("core/lanternbridge"))
+    inputs.file(buildScript)
+    outputs.files(targetAbis.map { file("src/main/jniLibs/$it/liblantern.so") })
+}
+
+tasks.named("preBuild").configure { dependsOn(buildLanternSidecar) }
+
 targetAbis.forEach { abi ->
     val taskName = "buildRustCore${abi.split('-').joinToString("") { it.replaceFirstChar(Char::uppercase) }}"
     tasks.register<Exec>(taskName) {

@@ -103,6 +103,13 @@ object CoreConfig {
     const val MIM_ARMED_PREF = "mim_armed"
     const val MIM_ARMED_DEFAULT = false
 
+    // ── Lantern (Radiance sidecar) ──
+    /** Overrides the locale-derived search region; blank means "derive it". */
+    const val LANTERN_REGION_PREF = "lantern_region"
+    /** `global` or `iran` — which fronting pool the sidecar should search. */
+    const val LANTERN_POOL_PREF = "lantern_pool"
+    const val LANTERN_POOL_DEFAULT = "global"
+
     /** The core's protocol name for masque-over-masque. */
     const val MIM_PROTOCOL = "mim"
 
@@ -234,6 +241,36 @@ object CoreConfig {
     fun mimArmed(context: Context): Boolean =
         context.profiled()
             .getBoolean(MIM_ARMED_PREF, MIM_ARMED_DEFAULT)
+
+    /**
+     * Which signal a search should look for, as Radiance understands it.
+     *
+     * The sidecar takes a BCP-47-ish locale and uses it to pick the domain
+     * fronting that survives the local censor: `fa-IR` finds the gateways tuned
+     * for Iran, `zh-CN` for China, `en-US` for everything else. Reading the
+     * device locale would put an English-language phone in Iran on the wrong
+     * pool, so the app's own language choice — which the user set, and which fa
+     * is by default — is the better signal.
+     */
+    fun lanternDnsRegion(context: Context): String {
+        val stored = context.profiled().getString(LANTERN_REGION_PREF, null)
+        if (!stored.isNullOrBlank()) return stored
+        return when (AppLanguage.current()) {
+            "fa" -> "fa-IR"
+            "zh" -> "zh-CN"
+            else -> "en-US"
+        }
+    }
+
+    /**
+     * `global` (public Lantern servers) or `iran` (the Iran-facing pool).
+     *
+     * Deliberately not inferred from the device's country: a phone can be on a
+     * German network and still need the Iran pool, and the user is the only one
+     * who knows which censor they are behind.
+     */
+    fun lanternPool(context: Context): String =
+        context.profiled().getString(LANTERN_POOL_PREF, LANTERN_POOL_DEFAULT)
 
     fun json(context: Context, protocol: String? = null): String =
         json(context, protocol, listenOverride = null, socksProxyForCore = "")

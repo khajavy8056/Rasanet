@@ -197,7 +197,9 @@ object Modes {
             // WoW first: two WARP layers survive a carrier that fingerprints the
             // single-layer handshake. Tor last, because it always connects and is
             // always slowest.
-            ladder = listOf("gool", "psiphon", "shard", "tor", "foxy"),
+            // Lantern before Foxy on purpose: this mode's only goal is to get out,
+            // and Radiance needs no account, no endpoint and no settings to do it.
+            ladder = listOf("gool", "psiphon", "shard", "tor", "lantern", "foxy"),
             preset = SAFE_DEFAULTS + mapOf(
                 P_PROTOCOL to "gool",
                 P_SCAN_TARGET to "both",

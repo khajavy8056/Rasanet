@@ -9537,6 +9537,10 @@ class MainActivity : Activity() {
         Protocol.PSIPHON -> 120_000L
         Protocol.TOR -> 180_000L
         Protocol.FOXY -> 90_000L
+        // Lantern searches for a reachable front and then verifies it; measured
+        // cold starts land in 25–60 s, and the sidecar's own control timeout is
+        // the real ceiling.
+        Protocol.LANTERN -> 90_000L
         else -> 240_000L // SHARD: 31 slices x12s=372s worst, 5 successes at slice 19 ≈228s — 240 covers it; 45s killed slice 4/31
     }
 
@@ -9552,6 +9556,11 @@ class MainActivity : Activity() {
         if (autoScanIndex < 0) return
         val rung = autoScanIndex
         val token = autoScanToken
+        // Resolved out here, not inside the runnable: the same protocol decides
+        // both the deadline this call schedules and the log line the runnable
+        // writes, and reading it inside would make the two disagree if the ladder
+        // moved between scheduling and firing.
+        val protocol = ladderRungs.getOrNull(rung) ?: return
         sessionHandler.postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
             if (token != autoScanToken || autoScanIndex != rung) return@postDelayed
@@ -9560,7 +9569,6 @@ class MainActivity : Activity() {
             if (visualState == PrismDialView.State.CONNECTED ||
                 visualState == PrismDialView.State.DEGRADED
             ) return@postDelayed
-            val protocol = ladderRungs.getOrNull(rung) ?: return@postDelayed
             ConnectionLog.record(
                 "${Modes.active(this).label}: ${protocol.label} did not carry traffic in" +
                     " ${autoScanBudgetMs(protocol) / 1000}s"
@@ -10928,6 +10936,18 @@ class MainActivity : Activity() {
         WARP_IN_WARP("WARP-on-WARP", "gool", "Double-layer tunnel", true),
         PSIPHON("Psiphon", "psiphon", "Anti-censorship tunnel", true),
         TOR("Tor", "tor", "Onion routing; slowest but hardest to block", true),
+
+        /**
+         * Public Lantern servers (the Radiance core) through a bundled sidecar.
+         *
+         * Like FOXY and SHARD the Rust core is never started for it: the service
+         * branches on the name before touching NativeCore, because the data path
+         * is a separate Go process. It earns its place on the ladder because it
+         * is the one transport here that finds its own way out — no endpoint to
+         * scan, no configuration to get right, and it is the difference between
+         * connecting and not on networks that drop our fingerprints outright.
+         */
+        LANTERN("Lantern", "lantern", "Public Lantern servers via Radiance", true),
 
         /**
          * Firefox-account VPN reached through an HTTP/2 CONNECT edge.

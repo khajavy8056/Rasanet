@@ -727,6 +727,15 @@ class RasaNetVpnService : VpnService(), NativeCore.CoreCallback, PsiphonTunnel.H
     private var ladderAttempts = 0
     private var ladderTimer: ScheduledFuture<*>? = null
     private val ladderActive = AtomicBoolean(false)
+
+    /**
+     * Serialises "establish the TUN" against "tear this session down".
+     *
+     * The Lantern worker runs on the service's executor and the stop paths run on
+     * whatever thread called disconnect. Without one lock the two can interleave
+     * between `establish()` and `tun = fd`, which leaves an fd nobody owns.
+     */
+    private val lanternLifecycleLock = Any()
     private val attributionPending = AtomicBoolean(false)
 
     /**
@@ -3364,6 +3373,149 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
         }, 1L, 1L, TimeUnit.SECONDS)
     }
 
+    /**
+     * Bring up a Lantern session: TUN → tun2socks → sidecar SOCKS → Radiance.
+     *
+     * Shaped like [startFoxyTunnel] because the constraint is the same: the data
+     * path lives in a transport the Rust core knows nothing about, so the service
+     * branches before [NativeCore] and owns the TUN itself. What is different is
+     * where the SOCKS listener comes from — a separate Go process
+     * ([LanternEngine]) rather than an in-app one, which is why every start and
+     * stop is guarded by the engine's attempt token: a stale worker must never
+     * tear down a newer session.
+     *
+     * DNS goes to the engine's synthetic mapdns address, not to the TUN router.
+     * Radiance's fronting works on hostnames, and mapdns keeps them inside the
+     * tunnel — the same reason the Foxy path uses it. Listing a public resolver
+     * here would send every query out over the carrier link in the clear.
+     */
+    private fun startLanternTunnel() {
+        val attempt = LanternEngine.armForStart()
+        worker.execute {
+            try {
+                if (!LanternEngine.isCurrent(attempt)) return@execute
+                if (proxyMode) error("Lantern requires whole-device VPN mode")
+                val address = Tun2SocksManager.selectPrivateAddress()
+                // No per-transport MTU knob for Lantern, deliberately. Its data
+                // path is TCP into a SOCKS proxy, so the segment size is negotiated
+                // end to end and a wrong TUN MTU costs nothing but a little
+                // fragmentation — unlike the WARP transports, where it decides
+                // whether the encapsulated packets fit at all. An MTU row for this
+                // transport would be a knob with no symptom to debug.
+                val lanternMtu = Tun2SocksManager.VPN_INTERFACE_MTU
+                currentTunMtu = lanternMtu
+                TunEngineManager.syncPrivateAddress(address)
+                ConnectionLog.record("Lantern: creating the app-owned TUN, MTU $lanternMtu")
+
+                val builder = Builder()
+                    .setSession("RasaNet — Lantern")
+                    .setMtu(lanternMtu)
+                    .addAddress(address.ipAddress, address.prefixLength)
+                    .addAddress("fd00::1", 64)
+                    .addRoute("0.0.0.0", 0)
+                    .addRoute("::", 0)
+                    .addRoute(address.subnet, address.prefixLength)
+                    .addDnsServer(java.net.InetAddress.getByName(HevEngine.MAP_DNS_ADDRESS))
+                    .applyLanAccess(tun = address)
+                    .applyIranBypass()
+                    .applySplitTunneling()
+
+                val established = synchronized(lanternLifecycleLock) {
+                    if (!LanternEngine.isCurrent(attempt)) return@execute
+                    val fd = builder.establish()
+                        ?: error("Android could not establish the VPN interface")
+                    if (!LanternEngine.isCurrent(attempt)) {
+                        runCatching { fd.close() }
+                        return@execute
+                    }
+                    tun = fd
+                    vpnModeActive.set(true)
+                    fd
+                }
+
+                if (!LanternEngine.isCurrent(attempt)) return@execute
+                sendStatus(STATUS_CONNECTING, Strings.t("Starting Lantern public servers…"), 15)
+                if (!LanternEngine.connect(this, attempt)) {
+                    if (!LanternEngine.isCurrent(attempt)) return@execute
+                    error(
+                        LanternEngine.errorMessage()
+                            .ifBlank { "Could not connect to public Lantern servers" }
+                    )
+                }
+                if (!LanternEngine.isCurrent(attempt)) return@execute
+                sendStatus(STATUS_CONNECTING, Strings.t("Starting device routing…"), 75)
+
+                activeSocksPort = LanternEngine.SOCKS_PORT
+                // Hev is fixed for this transport, like Foxy and for a stronger
+                // reason: Radiance carries UDP through its own SOCKS UDP path, so
+                // the front end must speak UDP ASSOCIATE. Asking the engine
+                // preference would hand the tunnel to badvpn, which cannot, and
+                // every QUIC or game flow would silently die while the tunnel
+                // looked healthy. dnsOnly stays false for the same reason.
+                ConnectionLog.record(
+                    "Lantern: tun2socks engine = Hev (fixed for this transport, " +
+                        "the TUN engine setting does not apply)"
+                )
+                val routed = synchronized(lanternLifecycleLock) {
+                    if (!LanternEngine.isCurrent(attempt)) return@execute
+                    HevEngine.start(established, LanternEngine.SOCKS_PORT, lanternMtu, dnsOnly = false)
+                }
+                if (!LanternEngine.isCurrent(attempt)) return@execute
+                if (!routed) error("Could not start device routing for Lantern")
+
+                synchronized(lanternLifecycleLock) {
+                    if (!LanternEngine.isCurrent(attempt)) return@execute
+                    currentVpnIp = ""
+                    sendStatus(STATUS_CONNECTED, Strings.t("Lantern connected"))
+                    ConnectionLog.record(
+                        "Lantern: connected — device TUN → tun2socks → sidecar SOCKS " +
+                            "127.0.0.1:${LanternEngine.SOCKS_PORT}"
+                    )
+                    repostNotification()
+                    startLanternTrafficPolling()
+                    startWatchdog()
+                }
+            } catch (e: Throwable) {
+                val detail = e.message ?: e::class.java.simpleName
+                // A stale worker belongs to a stopped or replaced attempt; that
+                // path already tore its own TUN down and must not be disturbed.
+                if (!LanternEngine.cancelConnect(attempt)) return@execute
+                ConnectionLog.record("Lantern start failed: $detail")
+                synchronized(lanternLifecycleLock) {
+                    runCatching { TunEngineManager.stop(this) }
+                    LanternEngine.disconnectAsync(attempt)
+                    runCatching { tun?.close() }
+                    tun = null
+                    vpnModeActive.set(false)
+                }
+                if (!LanternEngine.isStoppingAttempt(attempt)) return@execute
+                if (stopRequested.get() || userInitiatedStop.get()) return@execute
+                failAndStop(detail)
+            }
+        }
+    }
+
+    /**
+     * Feeds Radiance's cumulative counters into the normal traffic pipeline.
+     *
+     * A failed read is SKIPPED rather than fed in as zero: the UI derives speed
+     * from the delta between samples, and a zero would paint a busy tunnel as
+     * idle for that second.
+     */
+    private fun startLanternTrafficPolling() {
+        torTrafficTask?.cancel(false)
+        stopWarpTrafficPolling()
+        torTrafficTask = ladderScheduler.scheduleAtFixedRate({
+            try {
+                if (!LanternEngine.isRunning) return@scheduleAtFixedRate
+                if (!shouldSampleTraffic()) return@scheduleAtFixedRate
+                val counters = LanternEngine.trafficCountersOrNull() ?: return@scheduleAtFixedRate
+                updateTrafficNotification(counters.first, counters.second)
+            } catch (_: Exception) {
+            }
+        }, 1L, 1L, TimeUnit.SECONDS)
+    }
+
     private fun startShardTunnel() {
         worker.execute {
             try {
@@ -5054,6 +5206,15 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
             return
         }
 
+        // LANTERN sits beside FOXY and SHARD: same shape (its Rust core is never
+        // started, the service branches before NativeCore.attach), different data
+        // path — a Go sidecar owns the Radiance session and publishes a loopback
+        // SOCKS listener that this app's tun2socks front feeds.
+        if (currentProtocol.contains("LANTERN")) {
+            startLanternTunnel()
+            return
+        }
+
         if (currentProtocol.contains("SHARD")) {
             startShardTunnel()
             return
@@ -5748,6 +5909,10 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
         // every other app socket — protecting it here would strand the FxA
         // sign-in requests on the raw (filtered) network instead.
         com.rasanet.vpn.foxy.FoxyControlPlaneHttp.socketProtector = null
+        // The Lantern sidecar is a separate process: it survives a TUN teardown,
+        // keeps its Radiance session alive, and would then hold port 1831 so the
+        // next connect found a listener with nothing behind it.
+        LanternEngine.disconnectAsync()
         TorManager.stop()
         stopPsiphonTunnel()
         NativeCore.stop()
