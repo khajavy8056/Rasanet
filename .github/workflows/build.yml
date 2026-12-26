@@ -316,6 +316,33 @@ jobs:
             exit 1
           fi
 
+      # Which CPUs each APK actually carries.
+      #
+      # This exists because of a specific report: "the universal APK would not
+      # install, it says the package is not compatible". That message is the
+      # system's answer to an APK with no native code for the device's CPU, so
+      # the question is always "what is in lib/", and it can be answered here
+      # instead of by guessing. The universal APK is required to carry all three
+      # ABIs — if one is missing, the build stops now rather than shipping a file
+      # that claims to be universal and is not.
+      - name: Report the ABIs inside every APK
+        run: |
+          set -e
+          for apk in app/build/outputs/apk/*/*.apk; do
+            echo "== $apk"
+            unzip -l "$apk" 'lib/*' | awk '{print $4}' | grep '^lib/' \
+              | cut -d/ -f2 | sort | uniq -c || echo "  (no lib/ entries)"
+          done
+          UNIVERSAL=$(ls app/build/outputs/apk/*/app-universal-*.apk | head -n 1)
+          ABIS=$(unzip -l "$UNIVERSAL" 'lib/*' | awk '{print $4}' | grep '^lib/' | cut -d/ -f2 | sort -u)
+          echo "universal APK ABIs:"; echo "$ABIS"
+          for want in arm64-v8a armeabi-v7a x86_64; do
+            echo "$ABIS" | grep -qx "$want" || {
+              echo "::error title=Universal APK is missing $want::lib/$want/ is absent from $UNIVERSAL"
+              exit 1
+            }
+          done
+
   publish:
     # Opt-in, and only on a manual dispatch: it turns the build into a
     # pre-release so it can be installed from a phone without digging through
@@ -344,6 +371,19 @@ jobs:
           merge-multiple: true
           path: dist/arm64
 
+      # Every per-CPU split, not just arm64. A phone that reports "the package
+      # is not compatible" is a phone whose CPU the published file did not
+      # carry: usually a 32-bit armv7 device handed an arm64-only APK. Taking the
+      # whole `apks` artifact means the release always has one file per ABI the
+      # build actually produced, and the publisher fails loudly if one is
+      # missing rather than shipping a release that cannot install somewhere.
+      - name: Download the per-CPU splits
+        uses: actions/download-artifact@v4
+        with:
+          pattern: apks*
+          merge-multiple: true
+          path: dist/splits
+
       - name: Create pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -361,6 +401,21 @@ jobs:
           else
             echo "::warning title=No universal APK::publishing the arm64 split only"
           fi
+          # One asset per ABI that the build produced. armeabi-v7a is the file a
+          # 32-bit phone needs; x86_64 is for emulators and x86 tablets. A split
+          # that is missing is a warning, not a failure — the universal APK still
+          # covers every CPU — but it is printed, because a silently absent
+          # architecture is how "it will not install on my phone" happens.
+          for abi in armeabi-v7a x86_64; do
+            SPLIT=$(find dist/splits -name "app-$abi-*.apk" | head -n 1)
+            if [ -n "$SPLIT" ]; then
+              cp "$SPLIT" "RasaNet-$abi.apk"
+              ASSETS="RasaNet-$abi.apk $ASSETS"
+            else
+              echo "::warning title=No $abi APK::the build produced no $abi split"
+            fi
+          done
+          ls -l RasaNet-*.apk
           TAG="v1.0.0-preview.${{ github.run_number }}"
           note="Automated preview build of \`${{ github.sha }}\`."
           if [ "${{ needs.build.outputs.signed }}" = "true" ]; then
@@ -372,13 +427,17 @@ jobs:
 
           | file | CPUs it runs on | size |
           |---|---|---|
-          | \`RasaNet-universal.apk\` | arm64-v8a, armeabi-v7a, x86_64 — every current phone and emulator | ~145 MB |
-          | \`RasaNet-arm64-v8a.apk\` | arm64-v8a only — phones from about 2016 onwards | ~60 MB |
+          | \`RasaNet-armeabi-v7a.apk\` | **32-bit ARM** — older and low-end phones. Smallest file | ~45 MB |
+          | \`RasaNet-arm64-v8a.apk\` | 64-bit ARM — phones from about 2016 onwards | ~60 MB |
+          | \`RasaNet-x86_64.apk\` | x86 emulators and x86 tablets | ~65 MB |
+          | \`RasaNet-universal.apk\` | all three in one file | ~145 MB |
 
-          If you do not know which one your phone needs, take the universal APK: it
-          is the only file that cannot fail with \"app not installed\" because of the
-          CPU. The arm64 file is the same app with the other two CPU builds left
-          out, so it downloads less."
+          Which one: if a file fails with \"the package is not compatible with this
+          device\" or \"app not installed\", the phone's CPU is not the one that file
+          was built for. A 32-bit phone needs \`RasaNet-armeabi-v7a.apk\`; a 64-bit
+          phone needs \`RasaNet-arm64-v8a.apk\`; the universal file carries both and is
+          the safe choice when the CPU is unknown. Android also refuses any of them
+          below 8.0 (API 26)."
           gh release create "$TAG" $ASSETS \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \

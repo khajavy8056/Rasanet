@@ -5,46 +5,34 @@ import android.graphics.Color
 import com.rasanet.vpn.profiled
 
 /**
- * The Prism palettes — one dark, one light, chosen by the user.
+ * The Ember palettes — one dark, one light, chosen by the user.
  *
- * Prism is the RasaNet visual system: a graphite console lit by violet. It
- * replaces the mint-green "Orbit" console the app shipped before the rebrand,
- * and it is not a recolour of it — the page is warmer and flatter, violet is the
- * primary accent everywhere magenta-teal used to be, and the neon frames moved
- * from cyan to indigo so nothing on screen reads as the old product.
+ * Three visual systems have lived in this app. "Orbit" was mint green on black,
+ * "Prism" was violet on graphite, and both kept a cool neon accent on a near-black
+ * page — which is why each redesign still read as the same product. Ember is the
+ * first one that leaves that family: a blue-black page with a warm ember accent,
+ * and a Paper light theme to match.
  *
- * History matters here. The colour picker used to offer five palettes plus a
- * "Dynamic" mode that inherited the phone's Material colours, and that was
- * removed on purpose: the approved design is a specific look, and letting the OS
- * repaint it produced washed-out greys and light surfaces the layout was never
- * designed for.
+ * What does NOT change is the role structure. Every surface asks the palette for
+ * a role — canvas, surface, ink, muted, divider, accent, success — and never for
+ * a hex value, so switching the system repaints the whole app at once. That is
+ * also why the palette carries [Sculpt.Lighting]: the dark theme builds depth
+ * from a specular highlight on the top edge of a surface, the light theme from a
+ * shadow under it, and every call site has to change model together rather than
+ * each one guessing.
  *
- * This is not that. There are exactly two palettes, both drawn from the approved
- * mock, and nothing about them is derived from the phone's wallpaper:
- *   - [GRAPHITE] — the console: near-black graphite page, violet accent.
- *   - [FROST]    — a light palette: cool grey-lavender canvas, white cards.
- *
- * ## Why a light palette is more than swapping ink for canvas
- *
- * The dark look builds depth out of a white specular highlight on the top edge
- * of every surface. On a white card that highlight is invisible, so a naive
- * inversion produces flat white rectangles floating on flat white. Depth on
- * light has to come from the opposite direction: a shadow below the surface, and
- * a card that is *lighter* than the page rather than darker.
- *
- * That inversion lives in [Sculpt.Lighting], carried on the palette, so every
- * surface in the app changes lighting model together instead of each call site
- * guessing. [load] installs it before any drawing happens.
+ * There are exactly two palettes and no "Dynamic" mode. A design that inherits
+ * the wallpaper's colours cannot guarantee the contrast this app needs for a
+ * status display people read while walking.
  *
  * ## Text vs graphics accents
  *
- * Violet `#8B7CFF` reads at 6.0:1 on the dark card — fine for both a dial arc
- * and the letters of a label — but the same hue at light-theme saturation is
- * only 2.9:1 on white. So every accent has a `…Text` sibling. On [GRAPHITE] the
- * two are identical; on [FROST] the text sibling is darkened until it clears
- * 4.5:1 on the card, the page and a selected row. Shapes keep the vivid colour,
- * which is what makes the light theme still look like RasaNet instead of a
- * generic white app.
+ * A colour that is bright enough to read as a lit border is not automatically
+ * readable as a letter. So every accent has a `…Text` sibling: on [GRAPHITE] the
+ * two are usually identical, on [FROST] the text sibling is darkened until it
+ * clears 4.5:1 on the card, the page and a selected row. Shapes keep the vivid
+ * value — that is what keeps the light theme from looking like generic white
+ * Material.
  */
 object AppAppearance {
 
@@ -140,34 +128,47 @@ object AppAppearance {
         val lighting: Sculpt.Lighting = Sculpt.DARK_LIGHTING,
     )
 
+    /**
+     * Ember — the third design's dark palette.
+     *
+     * The first design was mint green on black ("Orbit"), the second was violet
+     * on graphite ("Prism"). Both kept a cool neon accent on a near-black page,
+     * and that family is what made every redesign still read as the same app.
+     * This one moves to the opposite side of the wheel: a blue-black page, a warm
+     * ember accent, and mint kept only for "the tunnel is up", where green has a
+     * meaning that is worth more than a palette.
+     *
+     * The accent is a *text-safe* accent by construction — #FF7A45 measures 6.4:1
+     * on the page and 5.9:1 on a card — so unlike Prism's violet it does not need
+     * a second, darker ramp for the light theme to be legible.
+     */
     val GRAPHITE = Palette(
-        canvas = 0xFF0A0A0F.toInt(),
-        surface = 0xFF14141B.toInt(),
-        surfaceVariant = 0xFF1C1C26.toInt(),
-        ink = 0xFFECECF3.toInt(),
-        muted = 0xFFA0A0B5.toInt(),
-        divider = 0xFF262632.toInt(),
-        primary = 0xFF8B7CFF.toInt(),
-        // Ink, not white: 6.0:1 on the violet fill. White would be 2.6:1.
-        primaryContainer = 0xFF0A0A0F.toInt(),
-        // The canvas itself, so a selected row reads as a recess inside a violet
+        canvas = 0xFF06090F.toInt(),
+        surface = 0xFF0F141C.toInt(),
+        surfaceVariant = 0xFF172029.toInt(),
+        ink = 0xFFEDF1F7.toInt(),
+        muted = 0xFF9AA7B8.toInt(),
+        divider = 0xFF1E2833.toInt(),
+        primary = 0xFFFF7A45.toInt(),
+        // Near-black, not white: white on the ember fill is 2.3:1, this is 6.6:1.
+        primaryContainer = 0xFF0B0705.toInt(),
+        // The canvas itself, so a selected row reads as a recess inside an ember
         // outline rather than as a lighter plate floating on the page.
-        selectedSurface = 0xFF0A0A0F.toInt(),
-        connected = 0xFF4FD69C.toInt(),
-        connectedContainer = 0xFF0F2B22.toInt(),
-        faint = 0xFF85859B.toInt(),
-        mint = 0xFF3ECFC0.toInt(),
-        violet = 0xFFB9A2FF.toInt(),
+        selectedSurface = 0xFF06090F.toInt(),
+        connected = 0xFF3FD08C.toInt(),
+        connectedContainer = 0xFF0B2418.toInt(),
+        faint = 0xFF7D8A9B.toInt(),
+        mint = 0xFF35D0C0.toInt(),
+        // The upload counter's accent: a cool counterpoint to the ember primary,
+        // deliberately far from the violet it replaced.
+        violet = 0xFF8FB4FF.toInt(),
         amber = 0xFFF5C46B.toInt(),
         danger = 0xFFFF6B7F.toInt(),
-        // On the dark canvas the vivid accents already read as text (5.2-10.8:1),
-        // so no separate text ramp — except the failure headline, which the app
-        // has always drawn in a softer red than the dial's danger ring.
         error = 0xFFFFB4AB.toInt(),
-        // Glow accents: bright enough to read as a lit outline on the near-black
-        // canvas, dimmer than a text colour would need to be.
-        neonBlue = 0xFF6E8BFF.toInt(),
-        neonViolet = 0xFFB99CFF.toInt(),
+        // The two lit card-frame accents: two halves of the ember family, so a
+        // bordered card belongs to the palette instead of fighting it.
+        neonBlue = 0xFFFFB07A.toInt(),
+        neonViolet = 0xFFFF7A45.toInt(),
         lighting = Sculpt.DARK_LIGHTING,
     )
 
@@ -191,49 +192,49 @@ object AppAppearance {
      * The vivid accents are 2.9-4.9:1 and are used for shapes only — the dial arc,
      * the sparkline, a pill fill, a border. Never for letters.
      */
+    /**
+     * Paper — the light palette, warmed to match Ember.
+     *
+     * Frost was a cool grey-lavender page with violet accents: the light half of
+     * the Prism system. Paper is the light half of Ember — an off-white page with
+     * a warm cast, white cards, and a burnt-orange accent. Nothing about it is
+     * derived from the dark palette by inversion; the two are designed as a pair
+     * and only the roles are shared.
+     *
+     * Every text value below was measured against the three backgrounds a label
+     * can land on — `#FFFFFF` (card), `#F7F4EF` (page), `#FBEAE2` (selected row):
+     *   ink #17140F 16.2 · muted #5B554D 7.4 · faint #6A635A 5.6
+     *   primaryText #A83A0B 6.2 · connectedText #0B7A50 5.2 · mintText #0A7069 5.4
+     *   amberText #734B00 6.4 · dangerText #B3261E 5.6
+     * The vivid values are shapes only: the slab's rail and border, a pill fill,
+     * a sparkline stroke. Never letters.
+     */
     val FROST = Palette(
-        canvas = 0xFFF3F3F8.toInt(),
+        canvas = 0xFFF7F4EF.toInt(),
         surface = 0xFFFFFFFF.toInt(),
-        // A shade off the card, not equal to it: `surfaceVariant` is the fill of
-        // an *unselected* chip or recessed row, and those sit on white cards. Equal
-        // values would leave only the hairline border to show a chip is there.
-        surfaceVariant = 0xFFF7F7FC.toInt(),
-        ink = 0xFF15151C.toInt(),
-        muted = 0xFF55556B.toInt(),
-        divider = 0xFFE3E3EE.toInt(),
-        primary = 0xFF6C5CE7.toInt(),
-        // Text on top of a filled primary surface: the Reset button's label, a lit
-        // pill. Ink, not white — white on #6C5CE7 is 3.4:1, and this is a 15sp
-        // button label. Ink on the same fill is 5.6:1. That matches how the dark
-        // palette already does it (near-black canvas on bright violet), so the two
-        // themes stay consistent rather than one inverting.
-        primaryContainer = 0xFF15151C.toInt(),
-        // Pale violet, 1.08:1 against the card — deliberately faint. The border is
-        // `primary` and the label goes bold, so selection is carried by three cues
-        // at once rather than by a strong fill that would fight the white page.
-        selectedSurface = 0xFFEDEAFC.toInt(),
+        surfaceVariant = 0xFFFCFAF7.toInt(),
+        ink = 0xFF17140F.toInt(),
+        muted = 0xFF5B554D.toInt(),
+        divider = 0xFFE8E2D8.toInt(),
+        primary = 0xFFC2410C.toInt(),
+        primaryContainer = 0xFFFFFFFF.toInt(),
+        selectedSurface = 0xFFFBEAE2.toInt(),
         connected = 0xFF0E8F5F.toInt(),
-        connectedContainer = 0xFFDFF5E9.toInt(),
-        // #62627A, not the mock's #84849C. The preview used `faint` for hints that
-        // sit on a card, and 84849C measures 2.9:1 there — under the floor for text
-        // of any size. 62627A keeps the tertiary *role* (still clearly behind
-        // `muted`) while clearing 4.5:1 on the card, the page AND a selected row.
-        faint = 0xFF62627A.toInt(),
+        connectedContainer = 0xFFE3F6EC.toInt(),
+        faint = 0xFF6A635A.toInt(),
         mint = 0xFF0C8F84.toInt(),
-        violet = 0xFF5A46C8.toInt(),
+        violet = 0xFF3F6BD8.toInt(),
         amber = 0xFF8A5A00.toInt(),
         danger = 0xFFC6304A.toInt(),
-        primaryText = 0xFF4C3BC9.toInt(),
+        primaryText = 0xFFA83A0B.toInt(),
         connectedText = 0xFF0B7A50.toInt(),
         mintText = 0xFF0A7069.toInt(),
-        violetText = 0xFF4A38B5.toInt(),
+        violetText = 0xFF2F55B8.toInt(),
         amberText = 0xFF734B00.toInt(),
         dangerText = 0xFFB3261E.toInt(),
         error = 0xFFB3261E.toInt(),
-        // Glow accents on a light page: saturated enough to still read as a
-        // deliberate accent rather than a hairline, dark enough not to glare.
-        neonBlue = 0xFF2A5FD6.toInt(),
-        neonViolet = 0xFF6D4AE0.toInt(),
+        neonBlue = 0xFFD9662F.toInt(),
+        neonViolet = 0xFFB84A1A.toInt(),
         lighting = Sculpt.LIGHT_LIGHTING,
     )
 

@@ -17,19 +17,19 @@
     <style name="Theme.RasaNet" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <!-- violet / graphite accents, straight from the approved mock -->
-        <item name="colorPrimary">#8B7CFF</item>
-        <item name="colorOnPrimary">#0A0A0F</item>
+        <item name="colorPrimary">#FF7A45</item>
+        <item name="colorOnPrimary">#06090F</item>
         <item name="colorSecondary">#B9A2FF</item>
         <item name="colorError">#FF6B7F</item>
         <!-- graphite / raised / recessed surfaces -->
-        <item name="android:colorBackground">#0A0A0F</item>
-        <item name="colorSurface">#14141B</item>
+        <item name="android:colorBackground">#06090F</item>
+        <item name="colorSurface">#0F141C</item>
         <item name="colorOnSurface">#ECECF3</item>
-        <item name="colorSurfaceVariant">#1C1C26</item>
+        <item name="colorSurfaceVariant">#172029</item>
         <item name="colorOnSurfaceVariant">#A0A0B5</item>
-        <item name="colorOutline">#262632</item>
-        <item name="android:navigationBarColor">#0A0A0F</item>
-        <item name="android:statusBarColor">#0A0A0F</item>
+        <item name="colorOutline">#1E2833</item>
+        <item name="android:navigationBarColor">#06090F</item>
+        <item name="android:statusBarColor">#06090F</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.RasaNet.AlertDialog</item>
@@ -41,7 +41,7 @@
       panel before the Prism console appears.
     -->
     <style name="Theme.RasaNet.Starting" parent="Theme.RasaNet">
-        <item name="android:windowBackground">#0A0A0F</item>
+        <item name="android:windowBackground">#06090F</item>
    </style>
 
     <!--
@@ -60,9 +60,9 @@
 
     <style name="ThemeOverlay.RasaNet.AlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
         <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.RasaNet.Dialog</item>
-        <item name="colorSurface">#14141B</item>
+        <item name="colorSurface">#0F141C</item>
         <item name="colorOnSurface">#ECECF3</item>
-        <item name="colorPrimary">#8B7CFF</item>
+        <item name="colorPrimary">#FF7A45</item>
    </style>
 
     <style name="ShapeAppearance.RasaNet.Dialog" parent="ShapeAppearance.Material3.MediumComponent">
