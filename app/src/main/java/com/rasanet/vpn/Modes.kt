@@ -90,7 +90,10 @@ object Modes {
 
     /** Values shared by every mode that has no opinion of its own. */
     private val SAFE_DEFAULTS: Map<String, Any> = mapOf(
-        P_KILL_SWITCH to true,
+        // OFF, which is also the app's own default. A mode that armed it would
+        // block every other app the moment one rung failed — turning "try the next
+        // method" into "the phone has no internet while it tries".
+        P_KILL_SWITCH to false,
         P_AUTO_RECONNECT to true,
         P_IRAN_BYPASS to true,
         P_LAN_BYPASS to false,

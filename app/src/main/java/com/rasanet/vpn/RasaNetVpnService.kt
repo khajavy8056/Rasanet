@@ -3987,8 +3987,11 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
         // Deliberately NOT required in proxy mode: there is no TUN and no
         // tun2socks, so demanding it would report a healthy proxy as dead on the
         // first watchdog tick and auto-reconnect would loop forever.
+        // LANTERN belongs here for the same reason Tor and SHARD do: its data path
+        // is a SOCKS listener behind this app's own tun2socks front, so if the
+        // front stops the tunnel is dead while every process still looks alive.
         val needsRouting = psiphonVpnMode || currentProtocol.contains("TOR") ||
-            currentProtocol.contains("SHARD")
+            currentProtocol.contains("SHARD") || currentProtocol.contains("LANTERN")
         if (needsRouting && !TunEngineManager.isRunningAny) return "device routing stopped"
 
         // SHARD: three things can die independently, and they are reported in the
