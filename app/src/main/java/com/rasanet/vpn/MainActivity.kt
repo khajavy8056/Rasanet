@@ -212,6 +212,20 @@ class MainActivity : Activity() {
      * connect actually fires.
      */
     private var autoScanSettling = false
+
+    /**
+     * True once the service has said anything about the rung now dialling.
+     *
+     * A rung can fail in a way that never produces a broadcast at all: the
+     * service rejects the connect because the previous session has not finished
+     * unwinding, or the intent lands while the user is not looking. Waiting the
+     * full transport budget for a broadcast that is never coming is what makes a
+     * ladder feel stuck — this flag lets [armAutoScanWatchdog] give up early.
+     */
+    private var rungSawServiceConnecting = false
+
+    /** When the service last said anything about the rung being dialled. */
+    private var lastServiceProgressAt = 0L
     private var pendingConfig: String? = null
     /**
      * The backup JSON built before the file picker opened.
@@ -527,12 +541,22 @@ class MainActivity : Activity() {
                 return
             }
             when (intent.getStringExtra(RasaNetVpnService.EXTRA_STATUS)) {
-                RasaNetVpnService.STATUS_CONNECTING -> showConnecting(
-                    intent.getStringExtra(RasaNetVpnService.EXTRA_DETAIL),
-                    intent.getIntExtra(RasaNetVpnService.EXTRA_PROGRESS, -1),
-                )
-                RasaNetVpnService.STATUS_STARTING -> showStarting()
-                RasaNetVpnService.STATUS_SCANNING -> showScanning()
+                RasaNetVpnService.STATUS_CONNECTING -> {
+                    rungSawServiceConnecting = true
+                    lastServiceProgressAt = android.os.SystemClock.elapsedRealtime()
+                    showConnecting(
+                        intent.getStringExtra(RasaNetVpnService.EXTRA_DETAIL),
+                        intent.getIntExtra(RasaNetVpnService.EXTRA_PROGRESS, -1),
+                    )
+                }
+                RasaNetVpnService.STATUS_STARTING -> {
+                    lastServiceProgressAt = android.os.SystemClock.elapsedRealtime()
+                    showStarting()
+                }
+                RasaNetVpnService.STATUS_SCANNING -> {
+                    lastServiceProgressAt = android.os.SystemClock.elapsedRealtime()
+                    showScanning()
+                }
                 // NOT showConnected(). The service's CONNECTED only means the
                 // transport handshake finished; it is not proof that payload
                 // crosses. beginVerification() proves it before the UI claims it.
@@ -8839,14 +8863,33 @@ class MainActivity : Activity() {
     }
 
     private fun connect(config: String) {
+        // The ladder is armed here as well as in toggleTunnel(), because the big
+        // dial is no longer the only way to start a tunnel: the map card and the
+        // overflow menu can both start one, and a connect that skips the arming
+        // gets no fallback at all — it sits on whatever transport happened to be
+        // selected. Guarded on autoScanIndex so a rung dialling the next transport
+        // does not re-arm the ladder it is already walking.
+        if (autoScanIndex < 0 && shouldAutoScan()) beginAutoScan()
+        rungSawServiceConnecting = false
+        // Built here rather than trusted from the caller: arming the ladder can
+        // change which transport is selected (the arming above selects its own
+        // start rung), so a config handed in before that point can name the wrong
+        // protocol. configJson() reads the selection, so it is always the truth.
+        val dialConfig = if (autoScanIndex >= 0) configJson() else config
         // FOXY gate: the dedicated Settings page owns the Firefox sign-in. With
         // no stored session the service would only fail later with a bare
         // "Not signed in" — catch it here where the button lives.
-        if (config.contains("\"protocol\":\"foxy\"") &&
+        if (dialConfig.contains("\"protocol\":\"foxy\"") &&
             com.rasanet.vpn.foxy.FoxyTunnel.signInStatus(this) == null
         ) {
             toastShort(Strings.t("Open Settings → Foxy and sign in first"))
             showDisconnected()
+            // Not a dead end: a rung that cannot even start is a failed rung, and
+            // leaving the ladder armed but idle is how a mode ends up stuck on
+            // Foxy forever waiting for a login the user was never told to do.
+            if (autoScanIndex >= 0 && !advanceAutoScan()) {
+                showFailure(Strings.t("Open Settings → Foxy and sign in first"))
+            }
             return
         }
         // Clear our mirrors of the core's per-tunnel byte counters before the new
@@ -8865,13 +8908,16 @@ class MainActivity : Activity() {
         trafficSpeedTx = 0
         trafficSpeedRx = 0
         showConnecting()
+        // Silence is itself a failure mode for the rung about to dial, and this is
+        // where "about to dial" starts.
+        rungSawServiceConnecting = false
         // Every rung gets its own deadline, armed here so it covers the paths that
         // never report anything back — see [armAutoScanWatchdog]. A no-op when no
         // scan is running.
         armAutoScanWatchdog()
         startForegroundService(Intent(this, RasaNetVpnService::class.java)
             .setAction(RasaNetVpnService.ACTION_CONNECT)
-            .putExtra(RasaNetVpnService.EXTRA_CONFIG, config))
+            .putExtra(RasaNetVpnService.EXTRA_CONFIG, dialConfig))
     }
 
     /** The dedicated Foxy settings page, swapped in over the main content. */
@@ -9444,6 +9490,12 @@ class MainActivity : Activity() {
             ?: 0
         autoScanIndex = start
         autoScanToken++
+        // The rung the ladder STARTS on must also be the one selected, because the
+        // config that is about to be built comes from the selection. Without this
+        // the remembered winner was walked but a different transport was dialled —
+        // the ladder then judged the wrong protocol and advanced on a budget that
+        // belonged to someone else.
+        updateConnectionMode(rungs[start])
         ConnectionLog.record(
             "Ladder (${Modes.active(this).enLabel}, ${networkFingerprint()}): " +
                 rungs.drop(start).joinToString(" → ") { it.label }
@@ -9535,24 +9587,26 @@ class MainActivity : Activity() {
      * starts at the connect and the gate runs after the handshake.
      */
     private fun autoScanBudgetMs(protocol: Protocol): Long = when (protocol) {
-        // The first-connect ladder is a UI deadline, not the core's scan
-        // deadline. Give MASQUE 80s so ECH/API delays do not evict it at 48s.
-        Protocol.WIREGUARD -> 32_000L
-        // Reference startup budget includes API activation retries plus the
-        // complete balanced H2/IPv4 gateway scan.
-        Protocol.MASQUE -> if (CoreConfig.mimArmed(this)) 300_000L else 300_000L
-        Protocol.WARP_IN_WARP -> 55_000L
-        // Psiphon negotiates its own strategy ladder before it moves a byte, and
-        // Tor bootstraps: both need more wall clock than a WARP handshake and far
-        // less than SHARD's node race.
-        Protocol.PSIPHON -> 120_000L
-        Protocol.TOR -> 180_000L
-        Protocol.FOXY -> 90_000L
-        // Lantern searches for a reachable front and then verifies it; measured
-        // cold starts land in 25–60 s, and the sidecar's own control timeout is
-        // the real ceiling.
-        Protocol.LANTERN -> 90_000L
-        else -> 240_000L // SHARD: 31 slices x12s=372s worst, 5 successes at slice 19 ≈228s — 240 covers it; 45s killed slice 4/31
+        // These are NOT the core's own scan deadlines, they are how long a PERSON
+        // waits before the app tries something else. They were far too generous
+        // once — MASQUE had five minutes — and on a network where a transport is
+        // simply blocked that reads as "the app never switches".
+        //
+        // Calibrated from the field logs: a working WireGuard handshake lands in
+        // 3-12 s (and a blocked one is dropped outright), MASQUE's gateway search
+        // either answers or dies inside a minute, Psiphon negotiates a strategy
+        // ladder before it moves a byte, Tor bootstrap and SHARD's node race are
+        // legitimately slow, and Lantern's sidecar verifies a front in 25-60 s.
+        Protocol.WIREGUARD -> 30_000L
+        Protocol.MASQUE -> 90_000L
+        Protocol.WARP_IN_WARP -> 60_000L
+        Protocol.PSIPHON -> 100_000L
+        Protocol.TOR -> 150_000L
+        Protocol.FOXY -> 75_000L
+        Protocol.LANTERN -> 75_000L
+        // SHARD: 31 slices x12s = 372s worst, 5 successes at slice 19 is about
+        // 228s. Batches run without user-visible progress earlier than that.
+        else -> 200_000L
     }
 
     /**
@@ -9565,13 +9619,50 @@ class MainActivity : Activity() {
      */
     private fun armAutoScanWatchdog() {
         if (autoScanIndex < 0) return
-        val rung = autoScanIndex
-        val token = autoScanToken
         // Resolved out here, not inside the runnable: the same protocol decides
         // both the deadline this call schedules and the log line the runnable
         // writes, and reading it inside would make the two disagree if the ladder
         // moved between scheduling and firing.
-        val protocol = ladderRungs.getOrNull(rung) ?: return
+        val protocol = ladderRungs.getOrNull(autoScanIndex) ?: return
+        armRungDeadline(autoScanIndex, autoScanToken, protocol, extensionsLeft = RUNG_MAX_EXTENSIONS)
+        // Second, much shorter deadline for the other kind of stall: the rung
+        // never got as far as the service. The service rejects a connect while the
+        // previous session is still unwinding, and a rejected intent produces no
+        // broadcast, so the budget above would wait the full minute or two before
+        // moving on — which is exactly the "it does not switch" report.
+        val rung = autoScanIndex
+        val token = autoScanToken
+        sessionHandler.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            if (token != autoScanToken || autoScanIndex != rung) return@postDelayed
+            if (rungSawServiceConnecting) return@postDelayed
+            ConnectionLog.record(
+                "${Modes.active(this).label}: ${protocol.label} never reached the service — next rung"
+            )
+            cancelVerification()
+            if (!advanceAutoScan()) {
+                showFailure(Strings.t("No transport connected on this network — try again or pick one yourself"))
+            }
+        }, RUNG_START_GRACE_MS)
+    }
+
+    /**
+     * One rung's deadline, with the one concession a deadline needs.
+     *
+     * A budget alone kills transports that are slow rather than blocked: on a
+     * throttled carrier a WireGuard tunnel can take 40 s and still come up, and
+     * cutting it at 30 s meant the app abandoned a connection that was working.
+     * So before giving up, the rung is granted an extension **only while the
+     * service is still saying something** — every CONNECTING/SCANNING broadcast
+     * moves [lastServiceProgressAt]. A blocked or dead transport goes quiet, and
+     * a quiet rung is advanced exactly on time.
+     */
+    private fun armRungDeadline(
+        rung: Int,
+        token: Int,
+        protocol: Protocol,
+        extensionsLeft: Int,
+    ) {
         sessionHandler.postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
             if (token != autoScanToken || autoScanIndex != rung) return@postDelayed
@@ -9580,9 +9671,18 @@ class MainActivity : Activity() {
             if (visualState == PrismDialView.State.CONNECTED ||
                 visualState == PrismDialView.State.DEGRADED
             ) return@postDelayed
+            val quietForMs = android.os.SystemClock.elapsedRealtime() - lastServiceProgressAt
+            if (extensionsLeft > 0 && quietForMs < RUNG_QUIET_WINDOW_MS) {
+                ConnectionLog.record(
+                    "${Modes.active(this).label}: ${protocol.label} still reporting " +
+                        "(${quietForMs / 1000}s ago) — waiting ${RUNG_EXTENSION_MS / 1000}s more"
+                )
+                armRungDeadline(rung, token, protocol, extensionsLeft - 1)
+                return@postDelayed
+            }
             ConnectionLog.record(
-                "${Modes.active(this).label}: ${protocol.label} did not carry traffic in" +
-                    " ${autoScanBudgetMs(protocol) / 1000}s"
+                "${Modes.active(this).label}: ${protocol.label} did not carry traffic in " +
+                    "${autoScanBudgetMs(protocol) / 1000}s (quiet ${quietForMs / 1000}s) — next rung"
             )
             // Cancels the verification gate too: it may still be waiting on bytes
             // from the tunnel this abandons, and its own failure path would then
@@ -9591,7 +9691,7 @@ class MainActivity : Activity() {
             if (!advanceAutoScan()) {
                 showFailure(Strings.t("No transport connected on this network — try again or pick one yourself"))
             }
-        }, autoScanBudgetMs(protocol))
+        }, if (extensionsLeft == RUNG_MAX_EXTENSIONS) autoScanBudgetMs(protocol) else RUNG_EXTENSION_MS)
     }
 
     /**
@@ -11414,6 +11514,28 @@ class MainActivity : Activity() {
          * down by the tail of the old one.
          */
         const val AUTO_SCAN_HANDOVER_MS = 1_500L
+
+        /**
+         * How long a rung may go without a single word from the service.
+         *
+         * A connect that the service refuses (still unwinding the last session)
+         * broadcasts nothing at all, so there is no failure to react to. Fifteen
+         * seconds is longer than any transport takes to say "CONNECTING" and far
+         * shorter than the shortest rung budget, so a live rung is never cut.
+         */
+        const val RUNG_START_GRACE_MS = 15_000L
+
+        /** How long one extension is worth, and how many a rung may take. */
+        const val RUNG_EXTENSION_MS = 30_000L
+        const val RUNG_MAX_EXTENSIONS = 2
+
+        /**
+         * How recently the service must have reported progress for a deadline to
+         * be postponed. Wider than the service's own status cadence on every
+         * transport, narrow enough that a blocked one is not mistaken for a busy
+         * one.
+         */
+        const val RUNG_QUIET_WINDOW_MS = 20_000L
         const val LOG_LEVEL = "log_level"
         const val PERF_PROFILE = "perf_profile"
         const val H2_FRAGMENTATION = "h2_fragmentation"
