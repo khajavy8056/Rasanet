@@ -98,6 +98,11 @@ object Modes {
         P_MTU_AUTO to true,
         P_CURVE to "chrome",
         P_SCANNER to "ptech-ipv4",
+        // ON, which is also the app's own default (MainActivity's h2Fragmentation()
+        // falls back to ON). A mode that turned this off would be less likely to
+        // connect than the stock app on exactly the networks this app exists for —
+        // the ones where a fragmented ClientHello is what gets through.
+        P_H2_FRAG to "on",
         P_CHAIN to false,
         // "Whichever edge answers first" — the AI mode overrides this to GB.
         P_EXIT_COUNTRY to "auto",
@@ -118,7 +123,6 @@ object Modes {
                 P_SCAN_MODE to "balanced",
                 P_PERF to "auto",
                 P_OBFUSCATION to "balanced",
-                P_H2_FRAG to "off",
                 P_MIXED_SNI to false,
                 P_DNS to "",
             ),
@@ -140,10 +144,10 @@ object Modes {
                 // decision — a deeper scan buys latency this mode does not use.
                 P_SCAN_MODE to "turbo",
                 P_PERF to "high",
-                // Every padding layer costs bandwidth; this mode is the one place
-                // where "off" is the right default and only a fallback turns it on.
-                P_OBFUSCATION to "off",
-                P_H2_FRAG to "off",
+                // Balanced, not off. Padding does cost bandwidth, but a fast mode
+                // that cannot establish is worth nothing, and "off" here made this
+                // mode the one most likely to fail where the stock app works.
+                P_OBFUSCATION to "balanced",
                 P_MIXED_SNI to false,
                 // DoH for the streaming CDNs: plain UDP DNS is the first thing a
                 // carrier poisons, and one poisoned answer stalls a video start.
@@ -174,8 +178,7 @@ object Modes {
                 // Padding is latency. A game is the one workload that feels every
                 // millisecond of it, so this mode never obfuscates unless the
                 // ladder has to fall back.
-                P_OBFUSCATION to "off",
-                P_H2_FRAG to "off",
+                P_OBFUSCATION to "balanced",
                 P_MIXED_SNI to false,
                 // Fixed MTUs: a re-negotiated path mid-match is a stall, and
                 // 1280/1304 are the values that never fragment on mobile links.
@@ -238,8 +241,7 @@ object Modes {
                 P_SCAN_TARGET to "v4",
                 P_SCAN_MODE to "balanced",
                 P_PERF to "auto",
-                P_OBFUSCATION to "off",
-                P_H2_FRAG to "off",
+                P_OBFUSCATION to "balanced",
                 P_MIXED_SNI to false,
                 // No custom resolver: DNS must resolve inside the circuit, or the
                 // lookup itself announces every site before it is visited.
@@ -268,7 +270,6 @@ object Modes {
                 P_SCAN_MODE to "balanced",
                 P_PERF to "medium",
                 P_OBFUSCATION to "balanced",
-                P_H2_FRAG to "off",
                 P_MIXED_SNI to false,
                 // Public DoH only. The point of this mode is that no resolver, and
                 // no exit, is inside Iran.

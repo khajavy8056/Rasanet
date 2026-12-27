@@ -246,6 +246,16 @@ object Strings {
             "已清除模式记忆——将从第一级开始",
         ),
         "More" to Triple("More", "بیشتر", "更多"),
+        "Reset this mode's settings to the recommended ones" to Triple(
+            "Reset this mode's settings to the recommended ones",
+            "بازگرداندن تنظیمات این حالت به مقادیر پیشنهادی",
+            "将此模式的设置恢复为推荐值",
+        ),
+        "This mode has no preset to restore" to Triple(
+            "This mode has no preset to restore",
+            "این حالت پیش‌فرضی برای بازگردانی ندارد",
+            "此模式没有可恢复的预设",
+        ),
         "Lantern" to Triple("Lantern", "لنترن", "Lantern"),
         "Starting Lantern public servers…" to Triple(
             "Starting Lantern public servers…",

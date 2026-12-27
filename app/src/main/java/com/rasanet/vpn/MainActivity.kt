@@ -10479,6 +10479,7 @@ class MainActivity : Activity() {
             Strings.t("About"),
             Strings.t("Donate"),
             Strings.t("Forget this network's winner and search again"),
+            Strings.t("Reset this mode's settings to the recommended ones"),
         )
         showChoiceSheet(
             title = Strings.t("More"),
@@ -10495,6 +10496,7 @@ class MainActivity : Activity() {
                 options[2] -> openLogsScreen()
                 options[3] -> onTabSelected(3)
                 options[4] -> openDonateScreen()
+                options[6] -> resetActiveModePreset()
                 else -> {
                     preferences().edit().remove(ladderWinnerKey()).apply()
                     toastShort(Strings.t("Mode memory cleared — the ladder starts from the top"))
@@ -10558,6 +10560,31 @@ class MainActivity : Activity() {
                 child.visibility = View.GONE
             }
         }
+    }
+
+    /**
+     * Puts the active mode's own recommended values back.
+     *
+     * Exists because a preset is only seeded into a profile that has never been
+     * touched. An install that ran an earlier build already had its mode profiles
+     * seeded, so a corrected preset could never reach it — the user would have to
+     * clear app data to benefit from a fix. This is the one-tap way out, and it is
+     * the same table the seeding uses, so the two can never disagree.
+     */
+    private fun resetActiveModePreset() {
+        val mode = Modes.active(this)
+        if (mode.preset.isEmpty()) {
+            toastShort(Strings.t("This mode has no preset to restore"))
+            return
+        }
+        if (TunnelStatus.isActive() || visualState == PrismDialView.State.CONNECTING) {
+            toastShort(Strings.t("Disconnect first — switching mode changes what the tunnel uses"))
+            return
+        }
+        Modes.resetToRecommended(this, mode.index)
+        ConnectionLog.record("Mode: ${mode.enLabel} settings restored to the recommended preset")
+        toastShort(Strings.tf("%s — recommended settings applied", mode.label))
+        recreate()
     }
 
     private fun createSettingsButton(
