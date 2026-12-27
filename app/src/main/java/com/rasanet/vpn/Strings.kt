@@ -256,6 +256,12 @@ object Strings {
             "این حالت پیش‌فرضی برای بازگردانی ندارد",
             "此模式没有可恢复的预设",
         ),
+        "WARP" to Triple("WARP", "وارپ", "WARP"),
+        "Cloudflare WARP — one tap, two layers if needed" to Triple(
+            "Cloudflare WARP — one tap, two layers if needed",
+            "وارپ کلادفلر — یک ضربه، در صورت نیاز دو لایه",
+            "Cloudflare WARP — 一键连接，必要时双层",
+        ),
         "Lantern" to Triple("Lantern", "لنترن", "Lantern"),
         "Starting Lantern public servers…" to Triple(
             "Starting Lantern public servers…",

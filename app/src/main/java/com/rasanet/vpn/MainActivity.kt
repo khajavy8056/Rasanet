@@ -797,8 +797,8 @@ class MainActivity : Activity() {
         chainCard = ChainModeCard(this, palette) { armed -> setChainArmed(armed) }
         mimCard = MimCard(this, palette) { armed -> setMimArmed(armed) }
         smartSplitCard = SmartSplitCard(this, palette) { on -> setSmartSplitEnabled(on) }
-        transportRail = TransportRail(this, palette, Protocol.entries.map { railLabel(it) }) { index ->
-            updateConnectionMode(Protocol.entries[index])
+        transportRail = TransportRail(this, palette, visibleProtocols().map { railLabel(it) }) { index ->
+            visibleProtocols().getOrNull(index)?.let { updateConnectionMode(it) }
         }
         // Height follows the grid rather than being a constant: the rail decides how
         // many rows six transports need, and a hardcoded dp(46) would squash them.
@@ -808,7 +808,8 @@ class MainActivity : Activity() {
         // keeps the v1.8.5 38dp exactly.
         transportRailHeight = dp(8) + transportRail.rowCount *
             (if (localizedTypography) dp(34) else dp(38))
-        transportRail.select(Protocol.entries.indexOf(selectedProtocol), animate = false)
+        visibleProtocols().indexOf(selectedProtocol).takeIf { it >= 0 }
+            ?.let { transportRail.select(it, animate = false) }
         renderChainCard()
         // The dead space under the action bar looked like a rendering bug. It is
         // now a thin signal trace that idles flat and grey, and ripples in the
@@ -3934,7 +3935,7 @@ class MainActivity : Activity() {
         ).apply { leftMargin = dp(4); bottomMargin = dp(24) })
 
         val options = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        Protocol.entries.forEachIndexed { index, protocol ->
+        visibleProtocols().forEachIndexed { index, protocol ->
             options.addView(createModeOption(protocol), LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(76),
@@ -8800,7 +8801,10 @@ class MainActivity : Activity() {
         // Auto Scan it is three more blinks in the area the user is already
         // watching. The labels still change, so the search stays visible.
         val animate = autoScanIndex < 0
-        transportRail.select(Protocol.entries.indexOf(protocol), animate = animate)
+        // A rung that has no cell (WARP-on-WARP) leaves the rail where it is
+        // rather than throwing away the selection index.
+        visibleProtocols().indexOf(protocol).takeIf { it >= 0 }
+            ?.let { transportRail.select(it, animate = animate) }
         chipProtocol.animate().cancel()
         if (!animate) {
             // Alpha reset explicitly: cancel() leaves whatever value the fade had
@@ -9411,9 +9415,18 @@ class MainActivity : Activity() {
      * ladder would burn its whole budget on a rung that cannot start.
      */
     private fun modeRungs(): List<Protocol> = Modes.active(this).ladder
-        .mapNotNull { name ->
-            Protocol.entries.firstOrNull { it.coreName == name && it.androidAvailable }
+        .flatMap { name ->
+            // WARP is one method but two transports: the cell, and the second
+            // layer it escalates into. Writing both in every mode's ladder would
+            // mean two places to keep in step, and a mode that forgot the second
+            // line would silently lose WARP's whole point.
+            if (name == "warp") {
+                listOf(Protocol.MASQUE, Protocol.WARP_IN_WARP)
+            } else {
+                Protocol.entries.filter { it.coreName == name }
+            }
         }
+        .filter { it.androidAvailable }
         .distinct()
 
     /**
@@ -9603,7 +9616,10 @@ class MainActivity : Activity() {
         Protocol.PSIPHON -> 100_000L
         Protocol.TOR -> 150_000L
         Protocol.FOXY -> 75_000L
-        Protocol.LANTERN -> 75_000L
+        // The sidecar is a fresh process that has to fetch server configuration
+        // before it can answer, on a line that is being filtered while it does —
+        // measured cold starts are 25-60 s and a slow one is not a failure.
+        Protocol.LANTERN -> 120_000L
         // SHARD: 31 slices x12s = 372s worst, 5 successes at slice 19 is about
         // 228s. Batches run without user-visible progress earlier than that.
         else -> 200_000L
@@ -11063,58 +11079,60 @@ class MainActivity : Activity() {
         val coreName: String,
         val enDescription: String,
         val androidAvailable: Boolean = true,
+        /**
+         * Whether this transport gets its own cell on the home rail.
+         *
+         * False for the transports that are *rungs*, not choices: WARP-on-WARP is
+         * what WARP escalates into, and Foxy and SHARD are no longer offered at
+         * all (the app ships five methods — WireGuard, WARP, Psiphon, Tor and
+         * Lantern — and a mode ladder is built from those). Their code is still
+         * here and still works; nothing in the UI reaches it any more.
+         */
+        val listed: Boolean = true,
     ) {
         /** Localized at call time so a language switch refreshes every rail/page. */
-        // ORDER IS THE UI. Both the home-screen rail and the Connection mode page
-        // are built from `Protocol.entries`, so this list decides what a first-time
-        // user reaches for — and the first cell is what most of them will tap.
-        //
-        // WireGuard leads on purpose: it is the cheapest handshake of the six and it
-        // either works immediately or fails immediately, which is the right first
-        // move for a user who does not know what any of these words mean. MASQUE
-        // follows because it survives the carriers WireGuard is blocked on, and the
-        // one-time Auto Scan ([AUTO_SCAN_LADDER]) walks them in exactly this order.
-        WIREGUARD("WireGuard", "wireguard", "WireGuard tunnel", true),
-        MASQUE("MASQUE", "masque", "HTTP/3 or HTTP/2 tunnel", true),
-        WARP_IN_WARP("WARP-on-WARP", "gool", "Double-layer tunnel", true),
-        PSIPHON("Psiphon", "psiphon", "Anti-censorship tunnel", true),
-        TOR("Tor", "tor", "Onion routing; slowest but hardest to block", true),
-
+        WIREGUARD("WireGuard", "wireguard", "WireGuard tunnel"),
+        /**
+         * Cloudflare WARP, as ONE method.
+         *
+         * The user's words were "WARP which merges": the two WARP transports used
+         * to be separate cells (MASQUE and WARP-on-WARP) and asking somebody to
+         * choose between them is asking them to know which carrier they are on.
+         * The cell dials MASQUE, and if that does not carry traffic the ladder
+         * escalates into [WARP_IN_WARP] on its own — see [modeRungs].
+         */
+        MASQUE("WARP", "masque", "Cloudflare WARP — one tap, two layers if needed"),
+        WARP_IN_WARP("WARP-on-WARP", "gool", "Second WARP layer, tried automatically", listed = false),
+        PSIPHON("Psiphon", "psiphon", "Anti-censorship tunnel"),
+        TOR("Tor", "tor", "Onion routing; slowest but hardest to block"),
         /**
          * Public Lantern servers (the Radiance core) through a bundled sidecar.
          *
-         * Like FOXY and SHARD the Rust core is never started for it: the service
+         * Like Foxy and SHARD the Rust core is never started for it: the service
          * branches on the name before touching NativeCore, because the data path
-         * is a separate Go process. It earns its place on the ladder because it
-         * is the one transport here that finds its own way out — no endpoint to
-         * scan, no configuration to get right, and it is the difference between
-         * connecting and not on networks that drop our fingerprints outright.
+         * is a separate Go process.
          */
-        LANTERN("Lantern", "lantern", "Public Lantern servers via Radiance", true),
+        LANTERN("Lantern", "lantern", "Public Lantern servers via Radiance"),
 
         /**
-         * Firefox-account VPN reached through an HTTP/2 CONNECT edge.
+         * Firefox-account VPN through an HTTP/2 CONNECT edge.
          *
-         * Like SHARD the Rust core is never started for it: the service branches
-         * on the name before touching NativeCore. Its sign-in lives on its own
-         * Settings page (email + password + emailed verification code) and the
-         * data path is an app-local SOCKS listener fed into the existing
-         * TunEngine — Warp Setting, Identity Vault and Auto Scan do not apply.
+         * No longer offered: five methods is the set, and this one needs an
+         * account of its own. Kept compiled and reachable by name so a saved
+         * profile that names it still connects.
          */
-        FOXY("Foxy", "foxy", "Firefox-account VPN via Fastly HTTP/2", true),
+        FOXY("Foxy", "foxy", "Firefox-account VPN via Fastly HTTP/2", androidAvailable = false, listed = false),
 
-        /**
-         * Public proxy nodes, picked automatically.
-         *
-         * Its core name is not a core transport at all: the Rust core is never
-         * started for SHARD. The service branches on it before touching
-         * NativeCore, the same way the Psiphon and Tor names do.
-         */
-        SHARD("SHARD", "shard", "Public nodes, auto-selected; no setup", true);
+        /** Public proxy nodes. Also no longer offered; see [FOXY]. */
+        SHARD("SHARD", "shard", "Public nodes, auto-selected; no setup", androidAvailable = false, listed = false);
 
         val label: String get() = Strings.t(enLabel)
         val description: String get() = Strings.t(enDescription)
     }
+
+    /** The methods a person picks from: five cells, no rungs. */
+    private fun visibleProtocols(): List<Protocol> =
+        Protocol.entries.filter { it.listed && it.androidAvailable }
 
     private enum class ScanTarget(
         val enLabel: String,

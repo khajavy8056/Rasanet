@@ -104,11 +104,28 @@ object CoreConfig {
     const val MIM_ARMED_DEFAULT = false
 
     // ── Lantern (Radiance sidecar) ──
-    /** Overrides the locale-derived search region; blank means "derive it". */
-    const val LANTERN_REGION_PREF = "lantern_region"
-    /** `global` or `iran` — which fronting pool the sidecar should search. */
-    const val LANTERN_POOL_PREF = "lantern_pool"
-    const val LANTERN_POOL_DEFAULT = "global"
+    //
+    // Both keys keep the names and the defaults the sidecar was developed and
+    // measured against. The defaults are NOT cosmetic: "iran" for the pool means
+    // the sidecar presents no country identity and Lantern geo-serves the pinned
+    // Iran pool (the field-tested servers), and the region decides which resolver
+    // the tunnel's DNS uses. A build that quietly defaulted the pool to "global"
+    // drew the worldwide pool instead, which measured far slower on Iranian lines
+    // and — on a network that blocks those endpoints — never came up at all.
+    /** `iran` | `russia` | `international` | `auto` — see LanternEngine. */
+    const val LANTERN_REGION_PREF = "lantern_dns_region"
+    const val LANTERN_REGION_DEFAULT = "iran"
+    /** `iran` (default) or `global` — which server pool Radiance draws from. */
+    const val LANTERN_POOL_PREF = "lantern_server_pool"
+    const val LANTERN_POOL_DEFAULT = "iran"
+
+    fun lanternDnsRegion(context: Context): String =
+        context.profiled().getString(LANTERN_REGION_PREF, LANTERN_REGION_DEFAULT)
+            ?: LANTERN_REGION_DEFAULT
+
+    fun lanternPool(context: Context): String =
+        context.profiled().getString(LANTERN_POOL_PREF, LANTERN_POOL_DEFAULT)
+            ?: LANTERN_POOL_DEFAULT
 
     /** The core's protocol name for masque-over-masque. */
     const val MIM_PROTOCOL = "mim"

@@ -77,6 +77,35 @@ object LanternEngine {
     private fun binary(context: Context): File =
         File(context.applicationInfo.nativeLibraryDir, "liblantern.so")
 
+    /**
+     * The path the sidecar is actually launched from.
+     *
+     * Normally the packaged one: Android extracts it executable into the app's
+     * native lib directory and that is the cheapest thing to run. That directory
+     * is not executable everywhere — some OEM builds mount it noexec, and then
+     * ProcessBuilder fails with EACCES and the transport looks broken for a
+     * reason that has nothing to do with Lantern. In that case the same binary is
+     * copied into the app's own files directory, marked executable, and run from
+     * there; the copy is refreshed whenever its size no longer matches the
+     * packaged one, so an APK update is picked up.
+     */
+    private fun executable(context: Context, packaged: File): File {
+        if (packaged.exists() && packaged.canExecute()) return packaged
+        val copy = File(File(context.applicationContext.filesDir, "lantern-radiance"), "liblantern.so")
+        val parent = copy.parentFile
+        if (parent != null && !(parent.mkdirs() || parent.isDirectory)) return packaged
+        val stale = !copy.exists() || copy.length() != packaged.length()
+        if (stale && packaged.exists()) {
+            runCatching {
+                packaged.inputStream().use { input ->
+                    copy.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+        runCatching { copy.setExecutable(true, false) }
+        return if (copy.exists() && copy.canExecute()) copy else packaged
+    }
+
     private fun newControlToken(): String {
         val bytes = ByteArray(32)
         SecureRandom().nextBytes(bytes)
@@ -180,11 +209,18 @@ object LanternEngine {
             if (!isCurrent(attempt)) return false
             if (process?.isAlive == true) return true
 
-            val bin = binary(context)
-            if (!bin.exists()) {
-                lastError = "Lantern sidecar binary is missing at ${bin.absolutePath}"
+            val packaged = binary(context)
+            if (!packaged.exists()) {
+                lastError = "Lantern sidecar binary is missing at ${packaged.absolutePath}"
                 ConnectionLog.record("Lantern: $lastError")
                 return false
+            }
+            val bin = executable(context, packaged)
+            if (bin.absolutePath != packaged.absolutePath) {
+                ConnectionLog.record(
+                    "Lantern: packaged sidecar could not be executed here — running the copy at " +
+                        bin.absolutePath
+                )
             }
 
             val root = File(context.applicationContext.filesDir, "lantern-radiance")
@@ -226,6 +262,10 @@ object LanternEngine {
                 }
                 else -> "fa-IR"
             }
+            ConnectionLog.record(
+                "Lantern: starting sidecar — locale $radianceLocale, pool " +
+                    CoreConfig.lanternPool(context)
+            )
             val builder = ProcessBuilder(
                 bin.absolutePath,
                 "--data-dir", data.absolutePath,

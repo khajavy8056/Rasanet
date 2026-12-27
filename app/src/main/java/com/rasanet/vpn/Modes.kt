@@ -116,7 +116,10 @@ object Modes {
             enTagline = "Just connect. The app picks what works.",
             // WireGuard either works immediately or fails immediately, which is
             // the right first move for someone who does not know these words.
-            ladder = listOf("wireguard", "masque", "shard"),
+            // The five methods the app ships: WireGuard, WARP, Psiphon, Tor and
+            // Lantern. WARP expands to its own two layers inside the ladder, so a
+            // mode only ever names it once.
+            ladder = listOf("wireguard", "warp", "psiphon", "lantern"),
             preset = SAFE_DEFAULTS + mapOf(
                 P_PROTOCOL to "wireguard",
                 P_SCAN_TARGET to "both",
@@ -136,7 +139,7 @@ object Modes {
             enTagline = "Instagram, YouTube, browsing. Most throughput.",
             // Lantern joins the end of the ladder only once it is built in; until
             // then the last rung is the one that survives a blocked WireGuard.
-            ladder = listOf("wireguard", "masque", "shard", "lantern"),
+            ladder = listOf("wireguard", "warp", "lantern", "psiphon"),
             preset = SAFE_DEFAULTS + mapOf(
                 P_PROTOCOL to "wireguard",
                 P_SCAN_TARGET to "both",
@@ -165,7 +168,7 @@ object Modes {
             enTagline = "Lowest ping and the least jitter. Nothing switches mid-match.",
             // MASQUE first: QUIC carries a lost packet without blocking the ones
             // behind it, which is what jitter actually is.
-            ladder = listOf("masque", "wireguard"),
+            ladder = listOf("warp", "wireguard"),
             preset = SAFE_DEFAULTS + mapOf(
                 P_PROTOCOL to "masque",
                 // v4 only: an IPv6 path that looks faster in a scan is also the
@@ -202,9 +205,11 @@ object Modes {
             // always slowest.
             // Lantern before Foxy on purpose: this mode's only goal is to get out,
             // and Radiance needs no account, no endpoint and no settings to do it.
-            ladder = listOf("gool", "psiphon", "shard", "tor", "lantern", "foxy"),
+            // Lantern first: this mode exists for networks that drop everything
+            // else, and Radiance needs no account, no endpoint and no settings.
+            ladder = listOf("lantern", "psiphon", "tor", "warp"),
             preset = SAFE_DEFAULTS + mapOf(
-                P_PROTOCOL to "gool",
+                P_PROTOCOL to "masque",
                 P_SCAN_TARGET to "both",
                 // Stealth probes quietly; a loud scan is itself the fingerprint
                 // that gets this mode blocked.
@@ -263,7 +268,7 @@ object Modes {
             // WARP first (its exits are Cloudflare edges, never in Iran), then
             // SHARD, then Psiphon pinned to a European country, then Tor with the
             // warning that several AI services refuse Tor exits.
-            ladder = listOf("masque", "shard", "psiphon", "tor"),
+            ladder = listOf("warp", "lantern", "psiphon", "tor"),
             preset = SAFE_DEFAULTS + mapOf(
                 P_PROTOCOL to "masque",
                 P_SCAN_TARGET to "both",
