@@ -3549,9 +3549,18 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
     ) {
         worker.execute {
             try {
-                if (poolOverride != null && poolOverride.isEmpty()) {
+                if (poolOverride != null) {
+                    // Public lists: used when the packaged file is empty (a first
+                    // run must not fail for want of a line the app can fetch), and
+                    // refreshed behind the tunnel otherwise — a connect never
+                    // waits on four HTTP requests.
+                    V2RaySources.refreshIfDue(this@RasaNetVpnService, required = true)
+                }
+                if (poolOverride != null && poolOverride.isEmpty() &&
+                    V2RaySources.pool(this@RasaNetVpnService).isEmpty()
+                ) {
                     error(
-                        "No usable configs in ${V2RayConfigs.ASSET} — add one share link per line"
+                        "No usable configs in ${V2RayConfigs.ASSET}, and no public list answered"
                     )
                 }
                 val address = Tun2SocksManager.selectPrivateAddress()
@@ -5283,7 +5292,7 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
         // SHARD marker so the two can never be confused by a substring match.
         if (currentProtocol.contains("V2RAY")) {
             startShardTunnel(
-                poolOverride = V2RayConfigs.nodes(this),
+                poolOverride = V2RaySources.pool(this),
                 label = "V2Ray",
                 cleanIps = true,
             )

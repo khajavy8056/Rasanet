@@ -806,8 +806,12 @@ class MainActivity : Activity() {
         // than Latin at the same sp, so the same 38dp reads looser; 34 + the tighter
         // lineHeightMult reclaims two rows' worth of height for the dial. English
         // keeps the v1.8.5 38dp exactly.
-        transportRailHeight = dp(8) + transportRail.rowCount *
-            (if (localizedTypography) dp(34) else dp(38))
+        // Keys, not cells: every row is its own slab now, so the height is the
+        // rows plus the gaps between them. A key needs a little more height than a
+        // flat cell for the 3dp edge to read as an edge.
+        transportRailHeight = transportRail.rowCount *
+            (if (localizedTypography) dp(38) else dp(42)) +
+            (transportRail.rowCount - 1) * dp(8)
         visibleProtocols().indexOf(selectedProtocol).takeIf { it >= 0 }
             ?.let { transportRail.select(it, animate = false) }
         renderChainCard()
@@ -1873,13 +1877,17 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(12) })
 
-        // The mode rail: one chip per connection mode. This is the control the
-        // third design is built around — the transport grid that used to sit
-        // below it asked the user to pick a protocol, which is a question only
-        // an engineer can answer. A mode is the same decision phrased as a goal.
-        addView(createModeRail(), LinearLayout.LayoutParams(
+        // The transport keys, back on the first screen and now the only control
+        // here: two rows of three, one 3D key per method. The mode chips that
+        // replaced them asked the user to pick a *goal* ("Gaming", "AI agents")
+        // and then chose a protocol on their behalf, which meant the thing that
+        // actually connects was never named on screen. Modes still exist — they
+        // are the profile presets behind Settings → Connection mode — but the
+        // decision the home screen asks for is the protocol, because that is what
+        // the next connect raises.
+        addView(transportRail, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(38),
+            transportRailHeight,
         ).apply { topMargin = dp(12) })
 
         // The three metric tiles used to sit here. The live strip above carries

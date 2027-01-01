@@ -85,9 +85,23 @@ object V2RayConfigs {
     fun nodes(context: Context): List<ShardNode> {
         val cacheKey = ASSET
         cache[cacheKey]?.let { return it }
+        val parsed = parse(lines(context))
+        cache[cacheKey] = parsed
+        return parsed
+    }
+
+    /**
+     * [lines] as nodes, in order, with the unsupported and the unparseable
+     * dropped and counted.
+     *
+     * Extracted from [nodes] because there are now two sources of lines — the
+     * packaged file and whatever [V2RaySources] cached from the public lists —
+     * and both must go through exactly the same accept/refuse rules.
+     */
+    fun parse(lines: List<String>): List<ShardNode> {
         var skipped = 0
         val out = ArrayList<ShardNode>()
-        for (line in lines(context)) {
+        for (line in lines) {
             if (out.size >= MAX_NODES) break
             val profile = try {
                 ShardImport.parseOne(line)
@@ -107,14 +121,27 @@ object V2RayConfigs {
             out.add(node)
         }
         val unique = out.distinctBy { it.key }
-        if (unique.isNotEmpty() || skipped > 0) {
-            ConnectionLog.record(
-                "$TAG ${lines(context).size} lines → ${unique.size} usable" +
-                    (if (skipped > 0) ", $skipped skipped (unsupported or malformed)" else "")
-            )
-        }
-        cache[cacheKey] = unique
+        ConnectionLog.record(
+            "$TAG ${lines.size} lines → ${unique.size} usable" +
+                (if (skipped > 0) ", $skipped skipped (unsupported or malformed)" else "")
+        )
         return unique
+    }
+
+    /**
+     * Whether [line] even looks like something we can run.
+     *
+     * A prefix test, used to keep a 400 KB aggregator file from being fed to the
+     * parser line by line: the parser is written to survive bad input, but it
+     * survives it by throwing and catching, and a file that is 90% comments and
+     * banners should not cost 90,000 exceptions.
+     */
+    fun isShareLink(line: String): Boolean {
+        val lower = line.lowercase()
+        return lower.startsWith("vless://") ||
+            lower.startsWith("vmess://") ||
+            lower.startsWith("trojan://") ||
+            lower.startsWith("ss://")
     }
 
     /** How many usable configs the file holds. Cheap: parsed once per process. */
