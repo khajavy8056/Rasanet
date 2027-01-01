@@ -239,7 +239,7 @@ object CleanIpScanner {
      */
     private fun sample(ranges: List<Range>): List<Pair<String, String>> {
         if (ranges.isEmpty()) return emptyList()
-        val rnd = Random(System.currentTimeMillis() and 0xFFFF)
+        val rnd = Random((System.currentTimeMillis() and 0xFFFF).toInt())
         val out = ArrayList<Pair<String, String>>(MAX_PROBES)
         var round = 0
         while (out.size < MAX_PROBES && round < 4) {

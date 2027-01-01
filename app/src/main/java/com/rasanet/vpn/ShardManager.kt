@@ -684,7 +684,8 @@ object ShardManager {
                         )
                     }
                 }
-                val better = best ?: run {
+                val better = best
+                if (better == null) {
                     ConnectionLog.record("$TAG sweep finished: nothing beat the live node (${liveMs}ms)")
                     return@Thread
                 }
