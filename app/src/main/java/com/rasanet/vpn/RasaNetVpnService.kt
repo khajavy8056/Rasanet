@@ -3405,8 +3405,33 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
                 val lanternMtu = Tun2SocksManager.VPN_INTERFACE_MTU
                 currentTunMtu = lanternMtu
                 TunEngineManager.syncPrivateAddress(address)
-                ConnectionLog.record("Lantern: creating the app-owned TUN, MTU $lanternMtu")
 
+                // ORDER MATTERS HERE, and it is the opposite of the Tor and Foxy
+                // paths. Those must create the TUN before the tunnel starts
+                // (Android's new-network callback would otherwise make the tunnel
+                // treat tun0 as a network change). Lantern has no such coupling:
+                // the sidecar reaches the network over the carrier link, and this
+                // package is excluded from any TUN we own, so it can find its
+                // server BEFORE the device is routed anywhere.
+                //
+                // Doing it that way closes a blackout that the other order creates:
+                // an established TUN with no front end behind it swallows every
+                // packet on the phone, and a Lantern cold start spends 30-60 s
+                // finding a server — the user's internet would simply be gone
+                // until it either succeeded or failed.
+                sendStatus(STATUS_CONNECTING, Strings.t("Starting Lantern public servers…"), 15)
+                if (!LanternEngine.connect(this, attempt)) {
+                    if (!LanternEngine.isCurrent(attempt)) return@execute
+                    error(
+                        LanternEngine.errorMessage()
+                            .ifBlank { "Could not connect to public Lantern servers" }
+                    )
+                }
+                if (!LanternEngine.isCurrent(attempt)) return@execute
+                sendStatus(STATUS_CONNECTING, Strings.t("Starting device routing…"), 75)
+
+                // Now the TUN, with a listener already behind it.
+                ConnectionLog.record("Lantern: creating the app-owned TUN, MTU $lanternMtu")
                 val builder = Builder()
                     .setSession("RasaNet — Lantern")
                     .setMtu(lanternMtu)
@@ -3432,18 +3457,7 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
                     vpnModeActive.set(true)
                     fd
                 }
-
                 if (!LanternEngine.isCurrent(attempt)) return@execute
-                sendStatus(STATUS_CONNECTING, Strings.t("Starting Lantern public servers…"), 15)
-                if (!LanternEngine.connect(this, attempt)) {
-                    if (!LanternEngine.isCurrent(attempt)) return@execute
-                    error(
-                        LanternEngine.errorMessage()
-                            .ifBlank { "Could not connect to public Lantern servers" }
-                    )
-                }
-                if (!LanternEngine.isCurrent(attempt)) return@execute
-                sendStatus(STATUS_CONNECTING, Strings.t("Starting device routing…"), 75)
 
                 activeSocksPort = LanternEngine.SOCKS_PORT
                 // Hev is fixed for this transport, like Foxy and for a stronger
