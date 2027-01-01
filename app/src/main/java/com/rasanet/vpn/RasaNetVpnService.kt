@@ -3602,11 +3602,23 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
                 val pool = if (poolOverride != null && cleanIps) {
                     sendStatus(STATUS_CONNECTING, Strings.t("Finding a clean address…"), 5)
                     val ips = CleanIpScanner.automatic(this)
-                    if (ips.isEmpty()) {
+                    val scanned = if (ips.isEmpty()) {
                         ConnectionLog.record("$label: no clean address found — racing the file's own addresses")
                         poolOverride
                     } else {
                         V2RayConfigs.withCleanIps(poolOverride, ips)
+                    }
+                    // Fronting last, on top of whatever the scan produced: a fronted
+                    // copy of a clean-address candidate is the strongest combination
+                    // this pool can offer on a filter that blocks by name.
+                    if (CoreConfig.frontingEnabled(this@RasaNetVpnService)) {
+                        val fronted = V2RayConfigs.withFronting(scanned)
+                        ConnectionLog.record(
+                            "$label: domain fronting on — ${fronted.size - scanned.size} fronted variants added"
+                        )
+                        fronted
+                    } else {
+                        scanned
                     }
                 } else {
                     poolOverride

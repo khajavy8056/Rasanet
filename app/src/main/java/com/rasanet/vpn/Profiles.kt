@@ -49,7 +49,7 @@ object Profiles {
      * the Settings profile row shows the mode's name. `tools/check-sources.py`
      * asserts the two lists agree.
      */
-    const val COUNT = 8
+    const val COUNT = 9
 
     /**
      * The four names, in order. Fixed rather than user-editable: a free-form
@@ -59,6 +59,7 @@ object Profiles {
     val NAMES = arrayOf(
         "General", "Speed", "Gaming", "Extreme", "Tor", "AI agents", "Custom",
         "Shiro Khorshid",
+        "Harsh conditions",
     )
 
     /**

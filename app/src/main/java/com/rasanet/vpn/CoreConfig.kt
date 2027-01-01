@@ -944,6 +944,22 @@ object CoreConfig {
     )
 
     /** Connection mode: auto, or CDN fronting only. */
+    /**
+     * Fake-SNI domain fronting for the V2Ray pool.
+     *
+     * A per-mode switch, off everywhere except the harsh-conditions mode. When it
+     * is on, every domain-fronted config in the pool also gets copies whose TLS
+     * server name is an address the filter is known to allow while the HTTP `Host`
+     * header keeps the real one — the client half of domain fronting, done in the
+     * config rather than with a man in the middle.
+     *
+     * Off by default because it multiplies the pool: it is a way to find a path
+     * through a filter that is already blocking everything else, not a free win on
+     * a network where the honest handshake works.
+     */
+    fun frontingEnabled(context: Context): Boolean =
+        context.profiled().getBoolean("domain_fronting", false)
+
     fun psiphonConnectionMode(context: Context): String {
         val stored = context.profiled()
             .getString(PSIPHON_MODE_PREF, PSIPHON_MODE_AUTO)

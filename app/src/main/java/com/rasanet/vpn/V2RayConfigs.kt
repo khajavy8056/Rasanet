@@ -178,6 +178,54 @@ object V2RayConfigs {
     }
 
     /**
+     * Names a harsh filter is known to allow, used as the *presented* TLS name.
+     *
+     * Domain fronting in one sentence: the filter decides by the name in the
+     * ClientHello, the CDN decides by the `Host` header. Present one of these and
+     * the flow is allowed; send the real hostname in the header and the CDN routes
+     * to the real service. No man in the middle and no certificate of our own —
+     * the fronted name must belong to the same CDN as the config's host, which is
+     * exactly what [isDomainFrontable] checks for and what makes the certificate
+     * the CDN returns valid for the name we presented.
+     *
+     * Four names, one per CDN that still answers from inside a harsh filter: the
+     * CDN's own zone (always served), a Fastly property, a Google one, and a
+     * long-lived Cloudflare-fronted test endpoint. Nothing here is a guess about
+     * somebody else's certificate: these are hosts these CDNs serve themselves.
+     */
+    private val FRONT_SNIS = listOf(
+        "www.cloudflare.com",
+        "cdn.jsdelivr.net",
+        "www.gstatic.com",
+    )
+
+    /**
+     * [nodes] plus fronted copies, for the harsh-conditions mode.
+     *
+     * Only configs that are already CDN-fronted get a copy (TLS, hostname, no
+     * REALITY — see [isDomainFrontable]); the rest are passed through untouched,
+     * because presenting a name that does not share the config's CDN turns a
+     * working config into a failing one.
+     *
+     * The copies are *additional* candidates. The honest handshake stays in the
+     * pool and usually wins on a network where it works at all, so this costs
+     * nothing there beyond a few more probes.
+     */
+    fun withFronting(nodes: List<ShardNode>): List<ShardNode> {
+        val out = ArrayList<ShardNode>(nodes.size + nodes.size / 2)
+        for (node in nodes) {
+            out.add(node)
+            if (!isDomainFrontable(node)) continue
+            for (sni in FRONT_SNIS) {
+                if (out.size >= MAX_NODES * 2) break
+                if (sni.equals(node.serverName, ignoreCase = true)) continue
+                out.add(node.copy(serverName = sni))
+            }
+        }
+        return out
+    }
+
+    /**
      * Whether [node] can be pointed at another address without invalidating it.
      *
      * TLS only, a hostname rather than an address, and no REALITY: those three

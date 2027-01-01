@@ -265,6 +265,7 @@ object Strings {
         "Lantern" to Triple("Lantern", "لنترن", "Lantern"),
         "V2Ray" to Triple("V2Ray", "وی‌ری", "V2Ray"),
         "Shiro Khorshid" to Triple("Shiro Khorshid", "شیر خورشید", "Shiro Khorshid"),
+        "Harsh conditions" to Triple("Harsh conditions", "شرایط سخت", "Harsh conditions"),
         "Your own config list, best one auto-selected" to Triple(
             "Your own config list, best one auto-selected",
             "لیست کانفیگ خودت؛ بهترین خودکار انتخاب می‌شود",

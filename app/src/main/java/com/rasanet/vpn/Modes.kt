@@ -78,6 +78,15 @@ object Modes {
     private const val P_CURVE = "tls_curve_preset"
     private const val P_WG_CHECK = "wireguard_data_check"
     private const val P_DNS = "dns_servers"
+
+    /**
+     * Fake-SNI domain fronting for the V2Ray pool. Read by [CoreConfig.frontingEnabled].
+     *
+     * Only the harsh-conditions mode turns it on: it exists for a filter that is
+     * already blocking the honest handshake, and it costs pool size everywhere
+     * else.
+     */
+    private const val P_FRONTING = "domain_fronting"
     private const val P_KILL_SWITCH = "kill_switch"
     private const val P_AUTO_RECONNECT = "auto_reconnect"
     private const val P_IRAN_BYPASS = "iran_bypass"
@@ -339,6 +348,43 @@ object Modes {
                 P_DNS to "",
             ),
             scanBudgetMs = 90_000L,
+        ),
+
+        // ── 9. Harsh conditions ───────────────────────────────────────────
+        //
+        // For a filter that has stopped bothering with domain names: SNI-based
+        // blocking, protocol fingerprinting, and — on the bad days — nothing
+        // foreign answering at all. The order is the opposite of General's, and
+        // deliberately so. WireGuard and WARP go last because both need to reach a
+        // specific foreign endpoint that such a filter drops outright; the three
+        // that lead are the three that carry their own way through:
+        //
+        //  * Lantern's Radiance core negotiates a transport per host — its
+        //    domainfront transport is what survives when direct TLS does not, and a
+        //    field log from this app shows it connecting while every direct dial
+        //    times out.
+        //  * Psiphon picks between fronted and obfuscated strategies by itself.
+        //  * Tor with a bridge rides whatever the client last succeeded with.
+        //
+        // V2Ray closes the ladder because with domain fronting on, a config whose
+        // host is behind an allowed CDN gets a variant that presents that CDN's own
+        // name and keeps the real one in the Host header.
+        Mode(
+            index = 8,
+            enLabel = "Harsh conditions",
+            enTagline = "When everything normal is blocked: fronted transports first.",
+            ladder = listOf("lantern", "psiphon", "tor", "warp", "v2ray"),
+            preset = SAFE_DEFAULTS + mapOf(
+                P_PROTOCOL to "lantern",
+                P_SCAN_TARGET to "both",
+                P_SCAN_MODE to "thorough",
+                P_PERF to "auto",
+                P_OBFUSCATION to "aggressive",
+                P_MIXED_SNI to true,
+                P_DNS to "",
+                P_FRONTING to true,
+            ),
+            scanBudgetMs = 120_000L,
         ),
     )
 

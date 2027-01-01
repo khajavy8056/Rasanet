@@ -80,6 +80,11 @@ object V2RaySources {
         "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt",
         "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity.txt",
         "https://raw.githubusercontent.com/soroushmirzaei/telegram-configs-collector/main/splitted/mixed",
+        // The MITM-domain-fronting project's own published list. Its configs are
+        // built to survive a filter that blocks the honest handshake, which is the
+        // case this app's harsh-conditions mode exists for.
+        "https://raw.githubusercontent.com/patterniha/MITM-DomainFronting/refs/heads/main/Subscription/MITM-DomainFronting.json",
+        "https://raw.githubusercontent.com/patterniha/Free-Configs/main/All_Configs_Sub.txt",
     )
 
     private fun prefs(context: Context) =
