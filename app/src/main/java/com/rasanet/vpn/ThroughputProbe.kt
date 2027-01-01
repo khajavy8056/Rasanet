@@ -94,7 +94,11 @@ object ThroughputProbe {
             }
             if (readFully(input, ByteArray(addressLength + 2)) == null) return 0
 
-            tls = SSLSocketFactory.getDefault().createSocket(raw, HOST, 443, true) as SSLSocket
+            // SSLSocketFactory, not SocketFactory: the layered createSocket overload
+            // is only declared on the former, and the default factory is typed as
+            // the latter.
+            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            tls = factory.createSocket(raw, HOST, 443, true) as SSLSocket
             tls.soTimeout = timeoutMs
             val params = tls.sslParameters
             params.serverNames = listOf(SNIHostName(HOST))
