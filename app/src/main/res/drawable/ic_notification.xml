@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- RasaNet mark: a route line with nodes. Authored on a 24x24 viewport so
+         it stays crisp at 24dp and matches the launcher monochrome layer.
+         Status-bar icons are alpha-only, so everything is pure white. -->
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M6.9,17.8 C9.7,16.8 10.9,15.1 12.1,13.7 C13.7,12.1 15.4,10.7 17.4,7.3" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.7"
+        android:pathData="M3.10,18.90 a1.95,1.95 0 1,0 3.90,0 a1.95,1.95 0 1,0 -3.90,0 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.65,13.40 a1.55,1.55 0 1,0 3.10,0 a1.55,1.55 0 1,0 -3.10,0 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M15.80,5.80 a2.45,2.45 0 1,0 4.90,0 a2.45,2.45 0 1,0 -4.90,0 Z" /></vector>
