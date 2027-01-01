@@ -3530,11 +3530,32 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
         }, 1L, 1L, TimeUnit.SECONDS)
     }
 
-    private fun startShardTunnel() {
+    /**
+     * The xray path, shared by two methods.
+     *
+     * [poolOverride] is the V2Ray method's config list; null means the SHARD
+     * subscription, which is what this function was written for. Nothing else
+     * differs between the two, and that is the point: the race, the health
+     * memory, the front end and the tun2socks wiring have one implementation,
+     * so a fix to the data path is a fix for both.
+     *
+     * [cleanIps] turns on the automatic clean-address scan, which only makes
+     * sense for a config list whose hosts are domain-fronted.
+     */
+    private fun startShardTunnel(
+        poolOverride: List<ShardNode>? = null,
+        label: String = "SHARD",
+        cleanIps: Boolean = false,
+    ) {
         worker.execute {
             try {
+                if (poolOverride != null && poolOverride.isEmpty()) {
+                    error(
+                        "No usable configs in ${V2RayConfigs.ASSET} — add one share link per line"
+                    )
+                }
                 val address = Tun2SocksManager.selectPrivateAddress()
-                ConnectionLog.record("SHARD: creating TUN before xray starts")
+                ConnectionLog.record("$label: creating TUN before xray starts")
                 val shardMtu = MtuAutoScan.tunMtu(this, MtuConfig.Method.SHARD, Tun2SocksManager.VPN_INTERFACE_MTU)
                 currentTunMtu = shardMtu
                 ConnectionLog.record("MTU: $shardMtu for SHARD")
@@ -3563,9 +3584,34 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
                 vpnModeActive.set(true)
 
                 sendStatus(STATUS_CONNECTING, Strings.t("Finding a fast node…"), 10)
-                ConnectionLog.record("SHARD: TUN ready — racing the pool")
+                ConnectionLog.record("$label: TUN ready — racing the pool")
 
-                if (!ShardManager.start(this, verboseShardLog(), onProgress = { pct, _ -> publishProgress(pct.coerceIn(10, 70)) })) {
+                // The clean-address scan runs before the race starts, because the
+                // addresses are extra candidates inside it rather than a setting
+                // applied afterwards. Bounded by CleanIpScanner's own budget and
+                // cached for hours, so only the first connect on a network pays.
+                val pool = if (poolOverride != null && cleanIps) {
+                    sendStatus(STATUS_CONNECTING, Strings.t("Finding a clean address…"), 5)
+                    val ips = CleanIpScanner.automatic(this)
+                    if (ips.isEmpty()) {
+                        ConnectionLog.record("$label: no clean address found — racing the file's own addresses")
+                        poolOverride
+                    } else {
+                        V2RayConfigs.withCleanIps(poolOverride, ips)
+                    }
+                } else {
+                    poolOverride
+                }
+                ConnectionLog.record("$label: racing ${pool?.size ?: 0} candidates")
+
+                if (!ShardManager.start(
+                        this,
+                        verboseShardLog(),
+                        onProgress = { pct, _ -> publishProgress(pct.coerceIn(10, 70)) },
+                        poolOverride = pool,
+                        progressive = poolOverride != null,
+                    )
+                ) {
                     error(
                         ShardManager.lastError.ifBlank { "No public node could be reached" }
                     )
@@ -3596,13 +3642,13 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
 
                 currentVpnIp = ""
                 val node = ShardManager.activeNode?.displayName ?: "a public node"
-                sendStatus(STATUS_CONNECTED, Strings.tf("SHARD connected via %s", node))
-                ConnectionLog.record("SHARD: connected via $node")
+                sendStatus(STATUS_CONNECTED, Strings.tf("%s connected via %s", label, node))
+                ConnectionLog.record("$label: connected via $node")
                 repostNotification()
                 startShardTrafficPolling()
                 startWatchdog()
             } catch (e: Exception) {
-                ConnectionLog.record("SHARD start failed: ${e.message}")
+                ConnectionLog.record("$label start failed: ${e.message}")
                 ShardSocksFront.stop()
                 ShardManager.stop()
                 failAndStop(e.message ?: "SHARD start failed")
@@ -5229,6 +5275,18 @@ ConnectionLog.record("MTU: $foxyMtu for FOXY")
         // SOCKS listener that this app's tun2socks front feeds.
         if (currentProtocol.contains("LANTERN")) {
             startLanternTunnel()
+            return
+        }
+
+        // V2RAY is the same xray path as SHARD with a different source of nodes:
+        // the owner's config file instead of a subscription. Checked before the
+        // SHARD marker so the two can never be confused by a substring match.
+        if (currentProtocol.contains("V2RAY")) {
+            startShardTunnel(
+                poolOverride = V2RayConfigs.nodes(this),
+                label = "V2Ray",
+                cleanIps = true,
+            )
             return
         }
 

@@ -122,7 +122,7 @@ object Modes {
             // The five methods the app ships: WireGuard, WARP, Psiphon, Tor and
             // Lantern. WARP expands to its own two layers inside the ladder, so a
             // mode only ever names it once.
-            ladder = listOf("wireguard", "warp", "psiphon", "lantern"),
+            ladder = listOf("wireguard", "warp", "psiphon", "lantern", "v2ray"),
             preset = SAFE_DEFAULTS + mapOf(
                 P_PROTOCOL to "wireguard",
                 P_SCAN_TARGET to "both",
@@ -142,7 +142,7 @@ object Modes {
             enTagline = "Instagram, YouTube, browsing. Most throughput.",
             // Lantern joins the end of the ladder only once it is built in; until
             // then the last rung is the one that survives a blocked WireGuard.
-            ladder = listOf("wireguard", "warp", "lantern", "psiphon"),
+            ladder = listOf("wireguard", "warp", "lantern", "psiphon", "v2ray"),
             preset = SAFE_DEFAULTS + mapOf(
                 P_PROTOCOL to "wireguard",
                 P_SCAN_TARGET to "both",
@@ -210,7 +210,7 @@ object Modes {
             // and Radiance needs no account, no endpoint and no settings to do it.
             // Lantern first: this mode exists for networks that drop everything
             // else, and Radiance needs no account, no endpoint and no settings.
-            ladder = listOf("lantern", "psiphon", "tor", "warp"),
+            ladder = listOf("lantern", "psiphon", "tor", "warp", "v2ray"),
             preset = SAFE_DEFAULTS + mapOf(
                 P_PROTOCOL to "masque",
                 P_SCAN_TARGET to "both",
@@ -271,7 +271,7 @@ object Modes {
             // WARP first (its exits are Cloudflare edges, never in Iran), then
             // SHARD, then Psiphon pinned to a European country, then Tor with the
             // warning that several AI services refuse Tor exits.
-            ladder = listOf("warp", "lantern", "psiphon", "tor"),
+            ladder = listOf("warp", "lantern", "psiphon", "tor", "v2ray"),
             preset = SAFE_DEFAULTS + mapOf(
                 P_PROTOCOL to "masque",
                 P_SCAN_TARGET to "both",

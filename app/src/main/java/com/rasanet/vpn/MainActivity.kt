@@ -5185,7 +5185,7 @@ class MainActivity : Activity() {
         // xray binds its SOCKS and HTTP inbounds to 0.0.0.0 while tun2socks keeps
         // dialling loopback, so the phone stays fully routed while a Windows machine
         // uses the same tunnel.
-        Protocol.SHARD -> !CoreConfig.proxyOnly(this)
+        Protocol.SHARD, Protocol.V2RAY -> !CoreConfig.proxyOnly(this)
         else -> CoreConfig.proxyOnly(this)
     }
 
@@ -9427,6 +9427,10 @@ class MainActivity : Activity() {
             }
         }
         .filter { it.androidAvailable }
+        // A mode must not spend a rung on a method that cannot run yet: with no
+        // configs in the file the V2Ray attempt fails on the first call, which in
+        // a ladder is a rung of pure delay and a confusing error line.
+        .filter { it != Protocol.V2RAY || V2RayConfigs.isConfigured(this) }
         .distinct()
 
     /**
@@ -11122,6 +11126,17 @@ class MainActivity : Activity() {
          * is a separate Go process.
          */
         LANTERN("Lantern", "lantern", "Public Lantern servers via Radiance"),
+
+        /**
+         * The owner's own config list, from `assets/v2ray/configs.txt`.
+         *
+         * Not a protocol family of its own — the data path is xray, shared with
+         * SHARD — but a different *source* of endpoints, and that is what a user
+         * is choosing on the rail: not "vless" versus "trojan" but "my list"
+         * versus "the app's list". See V2RayConfigs for why a file and not a
+         * subscription.
+         */
+        V2RAY("V2Ray", "v2ray", "Your own config list, best one auto-selected"),
 
         /**
          * Firefox-account VPN through an HTTP/2 CONNECT edge.

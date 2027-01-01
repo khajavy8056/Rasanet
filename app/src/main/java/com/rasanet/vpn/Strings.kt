@@ -263,6 +263,17 @@ object Strings {
             "Cloudflare WARP — 一键连接，必要时双层",
         ),
         "Lantern" to Triple("Lantern", "لنترن", "Lantern"),
+        "V2Ray" to Triple("V2Ray", "وی‌ری", "V2Ray"),
+        "Your own config list, best one auto-selected" to Triple(
+            "Your own config list, best one auto-selected",
+            "لیست کانفیگ خودت؛ بهترین خودکار انتخاب می‌شود",
+            "Your own config list, best one auto-selected",
+        ),
+        "Finding a clean address…" to Triple(
+            "Finding a clean address…",
+            "جست‌وجوی آی‌پی تمیز…",
+            "Finding a clean address…",
+        ),
         "Starting Lantern public servers…" to Triple(
             "Starting Lantern public servers…",
             "در حال راه‌اندازی سرورهای عمومی لنترن…",

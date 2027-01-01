@@ -77,6 +77,17 @@ object ShardManager {
     private const val ANYTLS_PROBE_BASE_PORT = 21200
 
     /**
+     * Port block for the post-connect sweep.
+     *
+     * There is a second race running while the tunnel is live, so it must not
+     * reuse [PROBE_BASE_PORT]: a probe config that bound 21100 would collide with
+     * the sweep's own listeners, and — worse — the shared [process] field belongs
+     * to the live tunnel by then. The sweep therefore runs a private process on
+     * this block and never touches that field.
+     */
+    private const val DETACHED_PROBE_BASE = 21300
+
+    /**
      * How many nodes race at once.
      *
      * Not the whole pool: 45 simultaneous TLS handshakes on a phone is a
@@ -87,6 +98,9 @@ object ShardManager {
 
      */
     private const val RACE_WIDTH = 24
+
+    /** How much faster a swept node must be before the live process is swapped. */
+    private const val SWAP_GAIN = 25
 
     /**
      * Per-probe deadline in ms.
@@ -420,6 +434,24 @@ object ShardManager {
         verboseLog: Boolean = false,
         port: Int = SOCKS_PORT,
         onProgress: ((Int, Int) -> Unit)? = null,
+        /**
+         * Candidates supplied by the caller instead of the subscription.
+         *
+         * The V2Ray method brings the owner's own config file here. Everything
+         * below — ranking, racing, health memory, the live launch — is transport
+         * agnostic, so a second source of nodes is a parameter, not a second
+         * implementation of the race.
+         */
+        poolOverride: List<ShardNode>? = null,
+        /**
+         * Connect on the first node that answers and keep sweeping afterwards.
+         *
+         * Off for the SHARD pool, whose sweep is short enough to finish before
+         * anyone notices. On for V2Ray, where a list can hold hundreds of lines
+         * and waiting for the last slice is the difference between "connecting"
+         * and "hanging". See [startProgressiveSweep].
+         */
+        progressive: Boolean = false,
     ): Boolean {
         // A stop may have latched while this start waited for the lock. That stop
         // was aimed at the PREVIOUS session, not at this fresh connect — and
@@ -434,7 +466,8 @@ object ShardManager {
         // Direct sub — no Edge expansion, no PINNED (2026-10-15): use raw IP from each config as-is.
         // Revert to edge-expanded: replace next line with ShardEdges.expand(context, ShardSubscription.nodes(context)).
         // PINNED single-node for revert: vless://e6df2095-a73c-4043-8693-8d5a03686870@188.114.97.6:443?path=%2Fcart%2Fdocs%2Fwww%2Fproxyip%3D108.160.132.132%3Fed%23Telegram---PLANB_NET---PLANB_NET---PLANB_NET---PLANB_NET&security=tls&alpn=http%2F1.1&encryption=none&insecure=0&host=lucasjow.us.ci&fp=chrome&ech=cloudflare-ech.com%2Budp%3A%2F%2F1.1.1.1&type=ws&allowInsecure=0&sni=lucasjow.us.ci#%40DeltaKroneckerGithub%20%7C%2036a4be
-        val pool: List<ShardNode> = ShardSubscription.nodes(context)
+        val pool: List<ShardNode> = poolOverride?.takeIf { it.isNotEmpty() }
+            ?: ShardSubscription.nodes(context)
         if (pool.isEmpty()) {
             lastError = "no nodes available"
             ConnectionLog.record("$TAG pool empty — cache and seed both unusable")
@@ -500,6 +533,14 @@ object ShardManager {
             sliceIdx++
             // Early exit: once we have at least one success, keep scanning only if user wants exhaustive?
             // For responsiveness, stop after 30s or 5 successes: the sub has many duplicates, first few successes already give least-ping among top tier.
+            // Progressive connect: the first slice that answered is enough to put
+            // the user online. Everything still untested is swept after the tunnel
+            // is up, and a clearly faster winner swaps the live process behind the
+            // same port — so the wait is one slice, not the whole sweep.
+            if (progressive && allSuccess.isNotEmpty()) {
+                ConnectionLog.record("$TAG connecting on the first success; ${ranked.size - tested} candidates swept after the tunnel is up")
+                break
+            }
             if (allSuccess.size >= 5 && (tested >= 60 || bestLatency < 800)) break
         }
         if (allSuccess.isEmpty()) {
@@ -569,11 +610,252 @@ object ShardManager {
             activeNode = winner
             ConnectionLog.record("$TAG up on $port via ${LogRedactor.nodeTag(winner.key)}")
             logLanSharing(context, listenHost, port)
+            if (progressive && tested < ranked.size) {
+                startProgressiveSweep(
+                    context,
+                    ranked.drop(tested),
+                    winner,
+                    allSuccess.minOf { it.second },
+                    listenHost,
+                    port,
+                    logLevel,
+                )
+            }
             return true
         }
         lastError = "tunnel listener never came up"
         ConnectionLog.record("$TAG tunnel port $port never opened")
         stop()
+        return false
+    }
+
+    /**
+     * Keeps looking for a faster node, after the user is already online.
+     *
+     * The contract the owner asked for: connect on the first thing that works,
+     * and only switch once the sweep has finished and the winner is clearly
+     * better. "Clearly" is [SWAP_GAIN] — a swap costs the live process two
+     * seconds of downtime while the new one binds, so a node that measures 5%
+     * faster must not be allowed to cause one; the measurement itself is a
+     * single small request, which is exactly the kind of noise 5% lives in.
+     *
+     * The sweep stops at the first sign that the session it belongs to is gone:
+     * [running] false (the user disconnected) or [activeNode] no longer the node
+     * this sweep started from (another sweep already swapped). Its process is
+     * private — see [DETACHED_PROBE_BASE] — because [process] now belongs to the
+     * live tunnel and killing it would take the user offline.
+     */
+    private fun startProgressiveSweep(
+        context: Context,
+        remaining: List<ShardNode>,
+        liveWinner: ShardNode,
+        liveMs: Int,
+        listenHost: String,
+        port: Int,
+        logLevel: String,
+    ) {
+        if (remaining.isEmpty()) return
+        if (SmartSplit.enabled(context)) {
+            // Smart Split's fragment profile is baked into the live config; a
+            // swap would silently drop it and hand back a tunnel that connects
+            // and then fails on the sites the profile existed for.
+            ConnectionLog.record("$TAG sweep skipped: Smart Split owns the live config")
+            return
+        }
+        ConnectionLog.record("$TAG sweeping ${remaining.size} candidates in the background, live node ${liveMs}ms")
+        Thread({
+            try {
+                var index = 0
+                var best: ShardNode? = null
+                var bestMs = liveMs
+                while (index * RACE_WIDTH < remaining.size) {
+                    if (!running.get() || activeNode?.key != liveWinner.key) return@Thread
+                    val batch = remaining.drop(index * RACE_WIDTH).take(RACE_WIDTH)
+                    if (batch.isEmpty()) break
+                    val started = System.currentTimeMillis()
+                    val found = probeDetached(context, batch)
+                    val elapsed = (System.currentTimeMillis() - started).toInt()
+                    index++
+                    if (found != null && elapsed < bestMs) {
+                        best = found
+                        bestMs = elapsed
+                        ConnectionLog.record(
+                            "$TAG sweep: ${LogRedactor.nodeTag(found.key)} in ${elapsed}ms is the best so far (live ${liveMs}ms)"
+                        )
+                    }
+                }
+                val better = best ?: run {
+                    ConnectionLog.record("$TAG sweep finished: nothing beat the live node (${liveMs}ms)")
+                    return@Thread
+                }
+                if (bestMs * 100 > liveMs * (100 - SWAP_GAIN)) {
+                    ConnectionLog.record("$TAG sweep finished: best ${bestMs}ms is within ${SWAP_GAIN}% of live ${liveMs}ms — staying")
+                    return@Thread
+                }
+                if (!running.get() || activeNode?.key != liveWinner.key) return@Thread
+                swapLive(context, better, liveWinner, listenHost, port, logLevel)
+            } catch (e: Exception) {
+                ConnectionLog.record("$TAG sweep failed: ${e.message}")
+            }
+        }, "rasanet-sweep").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * One private race over [batch], returning the fastest node that answered.
+     *
+     * A near-copy of [race] with three deliberate differences: the process is
+     * local (the live one is in [process] and must survive), the port block is
+     * [DETACHED_PROBE_BASE], and there is no early winner — every candidate in
+     * the batch is measured, because the point of the sweep is to know which one
+     * is fastest, not which one answered first.
+     */
+    private fun probeDetached(context: Context, batch: List<ShardNode>): ShardNode? {
+        val base = DETACHED_PROBE_BASE
+        val binary = binary(context)
+        if (!binary.exists()) return null
+        val config = ShardConfigs.probeConfig(context, batch, base)
+        val file = ShardConfigs.writeConfig(context, "probe-sweep.json", config)
+        val builder = ProcessBuilder(binary.absolutePath, "run", "-c", file.absolutePath)
+        builder.directory(file.parentFile)
+        builder.redirectErrorStream(true)
+        builder.environment()["HOME"] = context.filesDir.absolutePath
+        builder.environment()["XRAY_LOCATION_ASSET"] = file.parent
+        val proc = try {
+            builder.start()
+        } catch (e: Exception) {
+            ConnectionLog.record("$TAG sweep process failed to start: ${e.message}")
+            return null
+        }
+        // Drained unconditionally: an undrained pipe stalls the probe process
+        // mid-batch, which would read as "these nodes are slow".
+        Thread({
+            try {
+                proc.inputStream.bufferedReader().forEachLine { }
+            } catch (_: Exception) {
+            }
+        }, "rasanet-sweep-log").apply { isDaemon = true }.start()
+
+        return try {
+            if (!awaitPortQuiet(base, 4_000L)) {
+                ConnectionLog.record("$TAG sweep probe listener never came up")
+                return null
+            }
+            var best: ShardNode? = null
+            var bestMs = Int.MAX_VALUE
+            val lock = Any()
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(batch.size.coerceAtMost(RACE_WIDTH))
+            batch.forEachIndexed { index, node ->
+                pool.execute {
+                    if (!running.get()) return@execute
+                    val started = System.currentTimeMillis()
+                    val (ok, _) = ShardProbe.checkDetailed(base + index, PROBE_TIMEOUT_MS)
+                    val elapsed = (System.currentTimeMillis() - started).toInt()
+                    if (ok) {
+                        synchronized(lock) {
+                            if (elapsed < bestMs) {
+                                bestMs = elapsed
+                                best = node
+                            }
+                        }
+                    }
+                }
+            }
+            pool.shutdown()
+            pool.awaitTermination(PROBE_TIMEOUT_MS + 2_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            best
+        } finally {
+            try {
+                proc.destroy()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Puts [node] behind the listening [port], replacing the live process.
+     *
+     * Written down because it is the only place in this class that destroys a
+     * process the user depends on. The new config is built and written *before*
+     * the old process is touched, and the old node's config is kept beside it: if
+     * the new one cannot bind, the previous node is relaunched, so a failed swap
+     * leaves the user on the tunnel they already had rather than on nothing.
+     */
+    private fun swapLive(
+        context: Context,
+        node: ShardNode,
+        previous: ShardNode,
+        listenHost: String,
+        port: Int,
+        logLevel: String,
+    ) {
+        val newConfig = ShardConfigs.writeConfig(
+            context,
+            "tunnel.json",
+            ShardConfigs.tunnelConfig(context, node, listenHost, port, logLevel),
+        )
+        val oldConfig = ShardConfigs.writeConfig(
+            context,
+            "tunnel-previous.json",
+            ShardConfigs.tunnelConfig(context, previous, listenHost, port, logLevel),
+        )
+        ConnectionLog.record("$TAG switching: ${LogRedactor.nodeTag(previous.key)} → ${LogRedactor.nodeTag(node.key)}")
+        process?.let { proc ->
+            try {
+                proc.destroy()
+                proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (_: Exception) {
+            }
+        }
+        process = null
+
+        fun restore(reason: String) {
+            ConnectionLog.record("$TAG switch failed ($reason) — restoring the previous node")
+            try {
+                process?.destroy()
+            } catch (_: Exception) {
+            }
+            process = null
+            if (launch(context, oldConfig, TAG) && awaitListener(port)) {
+                activeNode = previous
+                ConnectionLog.record("$TAG previous node is back on $port")
+            } else {
+                ConnectionLog.record("$TAG previous node could not be restored")
+                lastError = "switch failed and the previous node could not be restored"
+                running.set(false)
+            }
+        }
+
+        if (!launch(context, newConfig, TAG)) {
+            restore("launch refused")
+            return
+        }
+        if (!awaitListener(port)) {
+            restore("listener never came up")
+            return
+        }
+        activeNode = node
+        ConnectionLog.record("$TAG switched to ${LogRedactor.nodeTag(node.key)} on the same port")
+    }
+
+    /** Waits for [port] to accept a connection, without touching [process]. */
+    private fun awaitPortQuiet(port: Int, budgetMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + budgetMs
+        while (System.currentTimeMillis() < deadline) {
+            val open = try {
+                java.net.Socket().use { socket ->
+                    socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 200)
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            }
+            if (open) return true
+            try {
+                Thread.sleep(100)
+            } catch (_: InterruptedException) {
+                return false
+            }
+        }
         return false
     }
 
