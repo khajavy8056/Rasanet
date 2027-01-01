@@ -630,20 +630,33 @@ object ShardManager {
     }
 
     /**
+     * The one measurement taken after a connect: how fast the live node is.
+     *
+     * Recorded in the log rather than in the UI because it is the number the
+     * sweep is compared against, and a session that later says "switched to a
+     * faster node" needs both figures beside it to be believable.
+     */
+    private data class Measured(val node: ShardNode, val kbps: Int, val latencyMs: Int)
+
+    /**
      * Keeps looking for a faster node, after the user is already online.
      *
      * The contract the owner asked for: connect on the first thing that works,
-     * and only switch once the sweep has finished and the winner is clearly
-     * better. "Clearly" is [SWAP_GAIN] — a swap costs the live process two
-     * seconds of downtime while the new one binds, so a node that measures 5%
-     * faster must not be allowed to cause one; the measurement itself is a
-     * single small request, which is exactly the kind of noise 5% lives in.
+     * keep testing, and switch once — when the sweep has finished and the winner
+     * is clearly faster. "Clearly" is [SWAP_GAIN] percent, because a swap costs
+     * the live process the second or two it takes the replacement to bind, and a
+     * 5% difference lives inside the noise of a single measurement.
      *
-     * The sweep stops at the first sign that the session it belongs to is gone:
-     * [running] false (the user disconnected) or [activeNode] no longer the node
-     * this sweep started from (another sweep already swapped). Its process is
-     * private — see [DETACHED_PROBE_BASE] — because [process] now belongs to the
-     * live tunnel and killing it would take the user offline.
+     * The comparison is throughput first, latency second. Throughput is what the
+     * user experiences; latency is only used when throughput could not be
+     * measured at all (see [ThroughputProbe] on why that is a normal outcome and
+     * never a reason to reject a node).
+     *
+     * The sweep stops at the first sign that its session is gone: [running]
+     * false (the user disconnected) or [activeNode] no longer the node it started
+     * from (a previous sweep already swapped). Its probe process is private — see
+     * [DETACHED_PROBE_BASE] — because [process] belongs to the live tunnel now,
+     * and killing that would take the user offline.
      */
     private fun startProgressiveSweep(
         context: Context,
@@ -656,45 +669,66 @@ object ShardManager {
     ) {
         if (remaining.isEmpty()) return
         if (SmartSplit.enabled(context)) {
-            // Smart Split's fragment profile is baked into the live config; a
-            // swap would silently drop it and hand back a tunnel that connects
-            // and then fails on the sites the profile existed for.
+            // Smart Split's fragment profile is baked into the live config; a swap
+            // would silently drop it and hand back a tunnel that connects and then
+            // fails on the very sites that profile existed for.
             ConnectionLog.record("$TAG sweep skipped: Smart Split owns the live config")
             return
         }
         ConnectionLog.record("$TAG sweeping ${remaining.size} candidates in the background, live node ${liveMs}ms")
         Thread({
             try {
+                // Measured once, on the live port and through the same path the
+                // user's traffic takes. This is the figure every candidate has to
+                // beat.
+                val liveKbps = ThroughputProbe.kbps(port)
+                ConnectionLog.record(
+                    "$TAG live node: ${if (liveKbps > 0) "$liveKbps kbit/s" else "throughput unmeasurable"}, probe ${liveMs}ms"
+                )
+
                 var index = 0
-                var best: ShardNode? = null
-                var bestMs = liveMs
+                var best: Measured? = null
                 while (index * RACE_WIDTH < remaining.size) {
                     if (!running.get() || activeNode?.key != liveWinner.key) return@Thread
                     val batch = remaining.drop(index * RACE_WIDTH).take(RACE_WIDTH)
                     if (batch.isEmpty()) break
-                    val started = System.currentTimeMillis()
                     val found = probeDetached(context, batch)
-                    val elapsed = (System.currentTimeMillis() - started).toInt()
                     index++
-                    if (found != null && elapsed < bestMs) {
+                    if (found == null) continue
+                    val current = best
+                    val better = current == null ||
+                        (found.kbps > 0 && (current.kbps == 0 || found.kbps > current.kbps)) ||
+                        (found.kbps == 0 && current.kbps == 0 && found.latencyMs < current.latencyMs)
+                    if (better) {
                         best = found
-                        bestMs = elapsed
                         ConnectionLog.record(
-                            "$TAG sweep: ${LogRedactor.nodeTag(found.key)} in ${elapsed}ms is the best so far (live ${liveMs}ms)"
+                            "$TAG sweep: ${LogRedactor.nodeTag(found.node.key)} is the best so far " +
+                                "(${found.kbps} kbit/s, ${found.latencyMs}ms)"
                         )
                     }
                 }
-                val better = best
-                if (better == null) {
-                    ConnectionLog.record("$TAG sweep finished: nothing beat the live node (${liveMs}ms)")
+
+                val winner = best
+                if (winner == null) {
+                    ConnectionLog.record("$TAG sweep finished: nothing beat the live node")
                     return@Thread
                 }
-                if (bestMs * 100 > liveMs * (100 - SWAP_GAIN)) {
-                    ConnectionLog.record("$TAG sweep finished: best ${bestMs}ms is within ${SWAP_GAIN}% of live ${liveMs}ms — staying")
+                val clearlyBetter = if (liveKbps > 0 && winner.kbps > 0) {
+                    winner.kbps * 100L > liveKbps.toLong() * (100 + SWAP_GAIN)
+                } else {
+                    winner.latencyMs * 100L < liveMs.toLong() * (100 - SWAP_GAIN)
+                }
+                if (!clearlyBetter) {
+                    ConnectionLog.record(
+                        "$TAG sweep finished: best ${winner.kbps} kbit/s is within ${SWAP_GAIN}% of live $liveKbps — staying"
+                    )
                     return@Thread
                 }
                 if (!running.get() || activeNode?.key != liveWinner.key) return@Thread
-                swapLive(context, better, liveWinner, listenHost, port, logLevel)
+                ConnectionLog.record(
+                    "$TAG sweep finished: switching ${liveKbps} → ${winner.kbps} kbit/s"
+                )
+                swapLive(context, winner.node, liveWinner, listenHost, port, logLevel)
             } catch (e: Exception) {
                 ConnectionLog.record("$TAG sweep failed: ${e.message}")
             }
@@ -706,11 +740,15 @@ object ShardManager {
      *
      * A near-copy of [race] with three deliberate differences: the process is
      * local (the live one is in [process] and must survive), the port block is
-     * [DETACHED_PROBE_BASE], and there is no early winner — every candidate in
-     * the batch is measured, because the point of the sweep is to know which one
-     * is fastest, not which one answered first.
+     * [DETACHED_PROBE_BASE], and there is no early winner — each candidate is
+     * measured for throughput as well, because the point of the sweep is to know
+     * which one is fastest, not which one answered first.
+     *
+     * Ranking is by throughput, with latency as the tie-break only when no
+     * candidate could be measured at all. Both numbers are carried back so the
+     * caller can say which comparison it made.
      */
-    private fun probeDetached(context: Context, batch: List<ShardNode>): ShardNode? {
+    private fun probeDetached(context: Context, batch: List<ShardNode>): Measured? {
         val base = DETACHED_PROBE_BASE
         val binary = binary(context)
         if (!binary.exists()) return null
@@ -741,29 +779,28 @@ object ShardManager {
                 ConnectionLog.record("$TAG sweep probe listener never came up")
                 return null
             }
-            var best: ShardNode? = null
-            var bestMs = Int.MAX_VALUE
-            val lock = Any()
+            val measured = java.util.Collections.synchronizedList(mutableListOf<Measured>())
             val pool = java.util.concurrent.Executors.newFixedThreadPool(batch.size.coerceAtMost(RACE_WIDTH))
             batch.forEachIndexed { index, node ->
                 pool.execute {
                     if (!running.get()) return@execute
                     val started = System.currentTimeMillis()
                     val (ok, _) = ShardProbe.checkDetailed(base + index, PROBE_TIMEOUT_MS)
-                    val elapsed = (System.currentTimeMillis() - started).toInt()
-                    if (ok) {
-                        synchronized(lock) {
-                            if (elapsed < bestMs) {
-                                bestMs = elapsed
-                                best = node
-                            }
-                        }
-                    }
+                    val latency = (System.currentTimeMillis() - started).toInt()
+                    if (!ok) return@execute
+                    // Throughput only for nodes that answered: a dead node would
+                    // spend the full download timeout proving it is dead twice.
+                    val kbps = ThroughputProbe.kbps(base + index)
+                    measured.add(Measured(node, kbps, latency))
                 }
             }
             pool.shutdown()
-            pool.awaitTermination(PROBE_TIMEOUT_MS + 2_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
-            best
+            pool.awaitTermination(PROBE_TIMEOUT_MS + 20_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            synchronized(measured) {
+                measured.maxWithOrNull(
+                    compareBy<Measured> { it.kbps }.thenByDescending { it.latencyMs }
+                )
+            }
         } finally {
             try {
                 proc.destroy()
