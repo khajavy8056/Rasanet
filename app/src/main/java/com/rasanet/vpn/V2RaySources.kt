@@ -49,11 +49,15 @@ object V2RaySources {
 
     private const val PREFS = "rasanet_v2ray_sources"
     private const val PREF_AT = "refreshed_at"
+    private const val PREF_ATTEMPT = "attempted_at"
     private const val PREF_COUNT = "count"
     private const val CACHE_FILE = "v2ray-remote.txt"
 
     /** Six hours: the aggregators rebuild faster than that, and this is a phone. */
     private const val REFRESH_MS = 6 * 60 * 60 * 1000L
+
+    /** Floor between attempts when the lists are empty and something needs them now. */
+    private const val RETRY_FLOOR_MS = 30 * 60 * 1000L
 
     private const val MAX_BYTES_PER_SOURCE = 400 * 1024
     private const val MAX_TOTAL_BYTES = 900 * 1024
@@ -87,6 +91,19 @@ object V2RaySources {
 
     /** How many configs the last refresh cached. Diagnostics only. */
     fun cachedCount(context: Context): Int = prefs(context).getInt(PREF_COUNT, 0)
+
+    /**
+     * Whether there is anything to race at all — the packaged file or a cache.
+     *
+     * Used by the ladder to decide whether the V2Ray rung is worth a slot, so it
+     * must not read the cache file: this runs on the main thread while the rail is
+     * being built.
+     */
+    fun hasAnything(context: Context): Boolean =
+        V2RayConfigs.isConfigured(context) || cachedCount(context) > 0
+
+    /** When a refresh was last *attempted*, successful or not. */
+    private fun attemptedAt(context: Context): Long = prefs(context).getLong(PREF_ATTEMPT, 0L)
 
     /**
      * The pool this app should race: the packaged file first, then the cached
@@ -128,16 +145,23 @@ object V2RaySources {
      * callers pass a background one.
      */
     fun refreshIfDue(context: Context, required: Boolean = false) {
-        val age = System.currentTimeMillis() - refreshedAt(context)
+        val now = System.currentTimeMillis()
+        // The clock runs from whichever came last: a successful fetch, or the last
+        // attempt. Without the attempt stamp, a network where all four sources are
+        // unreachable would retry on every cold start — thirteen seconds of the
+        // user's data, every time, to learn the same thing.
+        val last = maxOf(refreshedAt(context), attemptedAt(context))
+        val age = now - last
         val empty = V2RayConfigs.nodes(context).isEmpty() && cachedCount(context) == 0
-        val due = age !in 0 until REFRESH_MS
-        if (!due && !(required && empty)) return
+        val due = last == 0L || age !in 0 until REFRESH_MS
+        if (!due && !(required && empty && age > RETRY_FLOOR_MS)) return
         refresh(context)
     }
 
     /** Fetches every source, writes the cache, and never throws. */
     fun refresh(context: Context) {
         val started = System.currentTimeMillis()
+        prefs(context).edit().putLong(PREF_ATTEMPT, started).apply()
         var budget = MAX_TOTAL_BYTES
         val accepted = LinkedHashSet<String>()
 

@@ -798,7 +798,7 @@ class MainActivity : Activity() {
         mimCard = MimCard(this, palette) { armed -> setMimArmed(armed) }
         smartSplitCard = SmartSplitCard(this, palette) { on -> setSmartSplitEnabled(on) }
         transportRail = TransportRail(this, palette, visibleProtocols().map { railLabel(it) }) { index ->
-            visibleProtocols().getOrNull(index)?.let { updateConnectionMode(it) }
+            visibleProtocols().getOrNull(index)?.let { updateConnectionMode(it, byUser = true) }
         }
         // Height follows the grid rather than being a constant: the rail decides how
         // many rows six transports need, and a hardcoded dp(46) would squash them.
@@ -814,6 +814,11 @@ class MainActivity : Activity() {
             (transportRail.rowCount - 1) * dp(8)
         visibleProtocols().indexOf(selectedProtocol).takeIf { it >= 0 }
             ?.let { transportRail.select(it, animate = false) }
+        // Nothing to race for V2Ray yet (fresh install, or a cache that was never
+        // written) means no V2Ray rung and a key that fails on its first tap. Ask
+        // for the lists now, in the background, so by the time anyone presses
+        // connect there is a pool. Bounded and rate-limited inside V2RaySources.
+        if (!V2RaySources.hasAnything(this)) fetchPrerequisitesFor(Protocol.V2RAY)
         renderChainCard()
         // The dead space under the action bar looked like a rendering bug. It is
         // now a thin signal trace that idles flat and grey, and ripples in the
@@ -8781,7 +8786,14 @@ class MainActivity : Activity() {
         return true
     }
 
-    private fun updateConnectionMode(protocol: Protocol) {
+    private fun updateConnectionMode(protocol: Protocol, byUser: Boolean = false) {
+        // Before the early return: tapping the key that is already lit still means
+        // "use this one", and for a transport that needs a download first that tap
+        // is the request to go and get it.
+        if (byUser) {
+            preferences().edit().putBoolean(PROTOCOL_PICKED_BY_USER, true).apply()
+            fetchPrerequisitesFor(protocol)
+        }
         if (selectedProtocol == protocol) return
         selectedProtocol = protocol
         preferences().edit().putString(DEFAULT_PROTOCOL, protocol.coreName).apply()
@@ -9438,8 +9450,19 @@ class MainActivity : Activity() {
         // A mode must not spend a rung on a method that cannot run yet: with no
         // configs in the file the V2Ray attempt fails on the first call, which in
         // a ladder is a rung of pure delay and a confusing error line.
-        .filter { it != Protocol.V2RAY || V2RayConfigs.isConfigured(this) }
+        .filter { it != Protocol.V2RAY || V2RaySources.hasAnything(this) }
         .distinct()
+        // A mode's ladder is a suggestion; the key the user pressed is an
+        // instruction. When the pick is not in the ladder at all — V2Ray before
+        // its first download, for instance — it still leads, and the ladder's own
+        // rungs stay behind it for the climb.
+        .let { rungs ->
+            if (explicitProtocolPick && selectedProtocol.androidAvailable && selectedProtocol !in rungs) {
+                listOf(selectedProtocol) + rungs
+            } else {
+                rungs
+            }
+        }
 
     /**
      * A stable name for the network this device is on.
@@ -9476,6 +9499,20 @@ class MainActivity : Activity() {
         "ladder_winner_${Modes.active(this).enLabel}_${networkFingerprint()}"
 
     /** The transport that last carried traffic here, if the memory has one. */
+    /**
+     * Set the moment a person taps a transport key, never by the ladder itself.
+     *
+     * The ladder keeps a per-network winner so a returning user pays one
+     * handshake instead of four, and [beginAutoScan] used to start from it
+     * unconditionally. That is wrong the instant somebody disagrees with it: pick
+     * WireGuard on a network where Lantern won yesterday and the scan walked
+     * straight past the pick to Lantern — the reported "whatever I choose, it
+     * connects Lantern". A remembered winner is a default, not an instruction, so
+     * this flag records that a person has given one.
+     */
+    private val explicitProtocolPick: Boolean
+        get() = preferences().getBoolean(PROTOCOL_PICKED_BY_USER, false)
+
     private fun ladderWinner(): Protocol? = preferences()
         .getString(ladderWinnerKey(), null)
         ?.let { name -> Protocol.entries.firstOrNull { it.coreName == name } }
@@ -9487,6 +9524,36 @@ class MainActivity : Activity() {
      * stored answer is always "this actually moved bytes here", never "this is
      * what we tried first".
      */
+    /**
+     * Fetches whatever [protocol] needs before it can be dialled.
+     *
+     * The request was "when I pick a protocol it should go and get what it needs
+     * by itself", and V2Ray is the only transport with a download in front of it:
+     * its pool is the packaged file plus the public lists, and on a fresh install
+     * both are empty, which is why the log showed "V2RayConfigs 0 lines → 0
+     * usable" and no V2Ray rung at all. Tapping the key now triggers that fetch on
+     * a background thread — bounded by V2RaySources, and the connect that follows
+     * does not wait for it: if the lists are not there yet the rung fails fast and
+     * the ladder climbs, and the next tap has them.
+     *
+     * The other transports keep their state in local preferences, so there is
+     * nothing to fetch. Psiphon, WireGuard, WARP and Tor all discover their
+     * servers inside the connect itself.
+     */
+    private fun fetchPrerequisitesFor(protocol: Protocol) {
+        if (protocol != Protocol.V2RAY) return
+        if (V2RaySources.hasAnything(this)) return
+        Thread({
+            try {
+                V2RaySources.refreshIfDue(this, required = true)
+                val count = V2RaySources.pool(this).size
+                ConnectionLog.record("V2Ray: $count configs available")
+            } catch (e: Exception) {
+                ConnectionLog.record("V2Ray: prefetch failed: ${e.message}")
+            }
+        }, "rasanet-v2ray-prefetch").apply { isDaemon = true }.start()
+    }
+
     private fun rememberLadderWinner(protocol: Protocol) {
         preferences().edit().putString(ladderWinnerKey(), protocol.coreName).apply()
     }
@@ -9510,9 +9577,24 @@ class MainActivity : Activity() {
         // is; failing that, at the top. Climbing from the remembered winner means
         // a returning user pays one handshake, not four.
         val winner = ladderWinner()
-        val start = winner?.let { rungs.indexOf(it) }?.takeIf { it >= 0 }
-            ?: rungs.indexOf(selectedProtocol).takeIf { it >= 0 }
-            ?: 0
+        // A pick made by hand outranks the memory, always. The memory exists to
+        // save a returning user a handshake, not to argue with the key they just
+        // pressed — and when it did argue, the ladder started dialling a transport
+        // nobody had chosen and [updateConnectionMode] then moved the selection to
+        // match it, which is how "I picked WireGuard" turned into "it connects
+        // Lantern".
+        val start = if (explicitProtocolPick) {
+            rungs.indexOf(selectedProtocol).takeIf { it >= 0 } ?: 0
+        } else {
+            winner?.let { rungs.indexOf(it) }?.takeIf { it >= 0 }
+                ?: rungs.indexOf(selectedProtocol).takeIf { it >= 0 }
+                ?: 0
+        }
+        if (explicitProtocolPick && winner != null && winner != selectedProtocol) {
+            ConnectionLog.record(
+                "Ladder: starting at ${selectedProtocol.label} (picked by hand; ${winner.label} is this network's remembered winner)"
+            )
+        }
         autoScanIndex = start
         autoScanToken++
         // The rung the ladder STARTS on must also be the one selected, because the
@@ -11560,6 +11642,9 @@ class MainActivity : Activity() {
          * backup cannot carry one device's answer onto another carrier.
          */
         const val AUTO_SCAN_DONE = "auto_scan_done"
+
+        /** True once a person has chosen a transport by hand. See [explicitProtocolPick]. */
+        const val PROTOCOL_PICKED_BY_USER = "protocol_picked_by_user"
 
         /**
          * The transports the Auto Scan is allowed to try, in order.
