@@ -860,7 +860,7 @@ class MainActivity : Activity() {
         mainRoot.addView(consoleScroll, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
-        ).apply { topMargin = dp(52) })
+        ).apply { topMargin = dp(60) })
         fitConsoleToViewport(consoleScroll, console)
         mainRoot.addView(header, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -881,7 +881,7 @@ class MainActivity : Activity() {
             systemBottomInset = insets.systemWindowInsetBottom
             if (::bottomNav.isInitialized) bottomNav.bottomInset = insets.systemWindowInsetBottom
             (consoleScroll.layoutParams as FrameLayout.LayoutParams).apply {
-                topMargin = insets.systemWindowInsetTop + dp(52)
+                topMargin = insets.systemWindowInsetTop + dp(60)
                 bottomMargin = insets.systemWindowInsetBottom + dp(58)
                 consoleScroll.layoutParams = this
             }
@@ -10994,7 +10994,16 @@ class MainActivity : Activity() {
     }
 
     private fun socksPort(): Int =
-        if (TunnelStatus.isActive() && TorManager.isTorActive) {
+        // LANTERN first: its listener is the sidecar's own port, and none of the
+        // branches below would ever name it — the probe fell through to the
+        // aether default (1819), which nothing listens on here. Every reachability
+        // check therefore failed with "connection refused" and the gate declared a
+        // Lantern session that was actually up "a handshake with no traffic".
+        // This is also the port the IP card and the exit-country lookup use, so
+        // without it the map showed the carrier's Iranian IP over a working tunnel.
+        if (TunnelStatus.isActive() && LanternEngine.isRunning) {
+            LanternEngine.SOCKS_PORT
+        } else if (TunnelStatus.isActive() && TorManager.isTorActive) {
             TorManager.FRONT_SOCKS_PORT
         } else if (TunnelStatus.isActive() && com.rasanet.vpn.foxy.FoxyTunnel.isRunning) {
             // FOXY's listener is its own 1830 — the aether default below is a
