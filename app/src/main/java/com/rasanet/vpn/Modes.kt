@@ -306,6 +306,40 @@ object Modes {
             preset = emptyMap(),
             scanBudgetMs = 60_000L,
         ),
+
+        // ── 8. Shiro Khorshid ─────────────────────────────────────────────
+        //
+        // Named after the community Psiphon client that circulates in Iran, and
+        // built the way that client behaves: Psiphon first, obfuscated hard,
+        // because a carrier that fingerprints everything else still lets a
+        // well-fronted Psiphon handshake through. After it, Lantern, then the
+        // owner's own V2Ray list, then WARP.
+        //
+        // What this is not: a port of that client. It is a full Psiphon Android
+        // fork — 158 MB of C and Java — and importing it would mean shipping the
+        // same psiphon-tunnel-core this app already runs, twice. What a mode can
+        // honestly carry over is the *policy*: which transport to lead with on a
+        // hostile carrier, and how hard to obfuscate while doing it. Adding it
+        // last rather than renumbering keeps Custom on its own profile index, so
+        // nobody's custom settings move house.
+        Mode(
+            index = 7,
+            enLabel = "Shiro Khorshid",
+            enTagline = "Psiphon first, obfuscated hard, the way that client is tuned.",
+            ladder = listOf("psiphon", "lantern", "v2ray", "warp"),
+            preset = SAFE_DEFAULTS + mapOf(
+                P_PROTOCOL to "psiphon",
+                P_SCAN_TARGET to "both",
+                P_SCAN_MODE to "balanced",
+                P_PERF to "auto",
+                P_OBFUSCATION to "aggressive",
+                P_MIXED_SNI to true,
+                // Empty means "resolve through the tunnel": on the networks this
+                // mode is for, the resolver in the config is the leak.
+                P_DNS to "",
+            ),
+            scanBudgetMs = 90_000L,
+        ),
     )
 
     /** How many profiles the app now needs: one per mode. */

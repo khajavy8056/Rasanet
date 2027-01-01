@@ -44,12 +44,12 @@ object Profiles {
     /**
      * How many profiles exist: one per connection mode (see [Modes]).
      *
-     * The seven names below must stay in the same order as `Modes.ALL`, because
+     * The names below must stay in the same order as `Modes.ALL`, because
      * a mode *is* a profile — the chip on the home screen switches profiles, and
      * the Settings profile row shows the mode's name. `tools/check-sources.py`
      * asserts the two lists agree.
      */
-    const val COUNT = 7
+    const val COUNT = 8
 
     /**
      * The four names, in order. Fixed rather than user-editable: a free-form
@@ -58,6 +58,7 @@ object Profiles {
      */
     val NAMES = arrayOf(
         "General", "Speed", "Gaming", "Extreme", "Tor", "AI agents", "Custom",
+        "Shiro Khorshid",
     )
 
     /**
