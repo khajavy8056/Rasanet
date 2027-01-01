@@ -1,0 +1,112 @@
+{
+ "_note": "Extracted from IP-Scanner-Pro.html (VPN MARKET). Ranges are the /24s that scanner samples per CDN; snis are the names it handshakes with. Used by the in-app clean-IP scan.",
+ "cdns": {
+  "akamai": {
+   "name": "Akamai",
+   "snis": [
+    "a248.e.akamai.net",
+    "a77.net.akamai.net",
+    "a104.net.akamai.net",
+    "a184.net.akamai.net",
+    "ds-aksb.akamaized.net",
+    "ak.net.akamaized.net"
+   ],
+   "ranges": [
+    "2.16.0.0/24",
+    "2.17.0.0/24",
+    "2.18.0.0/24",
+    "2.19.0.0/24",
+    "2.20.0.0/24",
+    "2.21.0.0/24",
+    "2.22.0.0/24",
+    "23.32.0.0/24",
+    "23.48.0.0/24",
+    "23.58.0.0/24",
+    "23.72.0.0/24",
+    "23.192.0.0/24",
+    "23.193.0.0/24",
+    "23.202.0.0/24",
+    "23.43.0.0/24",
+    "104.64.0.0/24",
+    "104.65.0.0/24",
+    "104.103.0.0/24",
+    "104.112.0.0/24",
+    "184.24.0.0/24",
+    "184.84.0.0/24",
+    "184.86.0.0/24",
+    "185.200.232.0/24",
+    "72.246.0.0/24",
+    "92.16.0.0/24",
+    "92.122.0.0/24"
+   ]
+  },
+  "google": {
+   "name": "Google",
+   "snis": [
+    "fonts.googleapis.com",
+    "ajax.googleapis.com",
+    "storage.googleapis.com",
+    "www.gstatic.com",
+    "ssl.gstatic.com",
+    "accounts.google.com"
+   ],
+   "ranges": [
+    "34.143.0.0/24",
+    "34.160.0.0/24",
+    "34.96.0.0/24",
+    "35.186.0.0/24",
+    "64.233.160.0/24",
+    "66.249.80.0/24",
+    "74.125.0.0/24",
+    "142.250.0.0/24",
+    "172.217.0.0/24",
+    "216.58.192.0/24",
+    "35.201.0.0/24",
+    "34.117.0.0/24"
+   ]
+  },
+  "amazon": {
+   "name": "CloudFront",
+   "snis": [
+    "d1.cloudfront.net",
+    "d2.cloudfront.net",
+    "d3.cloudfront.net",
+    "aws.cloudfront.net",
+    "s3.amazonaws.com",
+    "edge.cloudfront.net"
+   ],
+   "ranges": [
+    "13.32.0.0/24",
+    "13.35.0.0/24",
+    "52.46.0.0/24",
+    "54.192.0.0/24",
+    "54.230.0.0/24",
+    "99.84.0.0/24",
+    "130.176.0.0/24",
+    "143.204.0.0/24",
+    "205.251.192.0/24",
+    "54.239.128.0/24"
+   ]
+  },
+  "azure": {
+   "name": "Azure",
+   "snis": [
+    "ajax.aspnetcdn.com",
+    "az416426.vo.msecnd.net",
+    "az784690.vo.msecnd.net",
+    "cdn.office.net",
+    "static.azureedge.net",
+    "az.msecnd.net"
+   ],
+   "ranges": [
+    "13.107.4.0/24",
+    "23.96.0.0/24",
+    "40.64.0.0/24",
+    "52.224.0.0/24",
+    "104.208.0.0/24",
+    "137.116.0.0/24",
+    "168.61.0.0/24"
+   ]
+  }
+ }
+}

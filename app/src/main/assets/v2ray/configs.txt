@@ -1,0 +1,16 @@
+# RasaNet — V2Ray / Xray configs
+#
+# Put one share link per line. Supported:
+#
+#   vless://uuid@host:port?type=ws&security=tls&sni=...&path=/...&host=...#name
+#   vmess://BASE64          (the standard vmess:// blob)
+#   trojan://password@host:port?sni=...&type=ws&path=/...&host=...#name
+#   ss://BASE64             (shadowsocks, AEAD only)
+#
+# Lines starting with # and blank lines are ignored, so this header can stay.
+# Order does not matter: when the V2Ray method is chosen every line is tried and
+# the app connects to the first one that carries traffic, then keeps testing and
+# switches to the fastest one once the sweep is done.
+#
+# Example (fake — replace with real links):
+# vless://00000000-0000-0000-0000-000000000000@104.16.0.1:443?type=ws&security=tls&sni=example.com&path=%2Fws&host=example.com#demo
